@@ -24,4 +24,8 @@ export class CreateScheduleDto {
   @IsOptional()
   @IsString()
   timezone?: string;
+
+  @IsOptional()
+  @IsUUID()
+  analysisCategoryId?: string;
 }

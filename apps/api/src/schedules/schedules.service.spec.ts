@@ -28,6 +28,63 @@ describe('SchedulesService', () => {
     return prisma;
   }
 
+  it('stores the validated category on STANDARD schedules', async () => {
+    const prisma = makePrismaMock();
+    prisma.analysisSchedule.create.mockResolvedValue({
+      id: 'schedule-1',
+      farmId: 'farm-1',
+      analysisKind: AnalysisKind.STANDARD,
+      frequency: ScheduleFrequency.WEEKLY,
+      isActive: true,
+      nextRunAt: new Date('2026-02-19T10:00:00.000Z'),
+      farm: { name: 'Farm 1' },
+    });
+    const analyses = {
+      createScheduled: jest.fn(),
+      assertCategoryUsable: jest.fn().mockResolvedValue('cat-2'),
+    };
+    const service = new SchedulesService(prisma, analyses as any, () => now);
+
+    await service.create({ sub: 'entra-sub' } as any, {
+      farmId: 'farm-1',
+      analysisKind: AnalysisKind.STANDARD,
+      frequency: ScheduleFrequency.WEEKLY,
+      analysisCategoryId: 'cat-2',
+    });
+
+    expect(analyses.assertCategoryUsable).toHaveBeenCalledWith('cat-2');
+    expect(prisma.analysisSchedule.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ profileId: 'cat-2' }),
+      }),
+    );
+  });
+
+  it('runs due schedules with their category', async () => {
+    const prisma = makePrismaMock();
+    prisma.analysisSchedule.findMany.mockResolvedValue([
+      {
+        id: 'schedule-1',
+        farmId: 'farm-1',
+        createdByUserId: 'user-1',
+        analysisKind: AnalysisKind.STANDARD,
+        frequency: ScheduleFrequency.WEEKLY,
+        profileId: 'cat-2',
+      },
+    ]);
+    prisma.analysisSchedule.updateMany.mockResolvedValue({ count: 1 });
+    const analyses = {
+      createScheduled: jest.fn().mockResolvedValue({ id: 'analysis-1' }),
+    };
+    const service = new SchedulesService(prisma, analyses as any, () => now);
+
+    await service.runDue();
+
+    expect(analyses.createScheduled).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleId: 'schedule-1', profileId: 'cat-2' }),
+    );
+  });
+
   it('creates weekly schedule for STANDARD analysis', async () => {
     const prisma = makePrismaMock();
     prisma.analysisSchedule.create.mockResolvedValue({

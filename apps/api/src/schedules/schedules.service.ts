@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -19,6 +20,7 @@ import { NOW_PROVIDER } from '../analyses/analysis-runner.service';
 
 @Injectable()
 export class SchedulesService {
+  private readonly logger = new Logger(SchedulesService.name);
   private readonly nowProvider: () => Date;
 
   constructor(
@@ -37,6 +39,7 @@ export class SchedulesService {
       frequency: ScheduleFrequency;
       timezone?: string;
       isActive?: boolean;
+      analysisCategoryId?: string;
     },
   ) {
     const userId = await this.resolveUserId(claims);
@@ -52,6 +55,7 @@ export class SchedulesService {
       frequency: ScheduleFrequency;
       timezone?: string;
       isActive?: boolean;
+      analysisCategoryId?: string;
     },
   ) {
     const farm = await this.ensureFarmForActor(actor, input.farmId);
@@ -67,8 +71,13 @@ export class SchedulesService {
       frequency: ScheduleFrequency;
       timezone?: string;
       isActive?: boolean;
+      analysisCategoryId?: string;
     },
   ) {
+    const profileId =
+      input.analysisKind === AnalysisKind.STANDARD && input.analysisCategoryId
+        ? await this.analyses.assertCategoryUsable(input.analysisCategoryId)
+        : null;
     const now = this.nowProvider();
     const schedule = await this.prisma.analysisSchedule.create({
       data: {
@@ -80,6 +89,7 @@ export class SchedulesService {
         isActive: input.isActive ?? true,
         nextRunAt: this.calculateInitialNextRunAt(now, input.frequency),
         createdByUserId: userId,
+        profileId,
       },
       include: { farm: { select: { name: true } } },
     });
@@ -106,6 +116,7 @@ export class SchedulesService {
       pageSize: number;
       farmId?: string;
       isActive?: boolean;
+      analysisCategoryId?: string;
     },
   ) {
     const where = {
@@ -168,6 +179,7 @@ export class SchedulesService {
       frequency?: ScheduleFrequency;
       timezone?: string;
       isActive?: boolean;
+      analysisCategoryId?: string;
     },
   ) {
     return this.updateForActor(null, id, input);
@@ -181,6 +193,7 @@ export class SchedulesService {
       frequency?: ScheduleFrequency;
       timezone?: string;
       isActive?: boolean;
+      analysisCategoryId?: string;
     },
   ) {
     const current = await this.prisma.analysisSchedule.findUnique({
@@ -298,9 +311,20 @@ export class SchedulesService {
           createdByUserId: schedule.createdByUserId,
           analysisKind: schedule.analysisKind,
           scheduleId: schedule.id,
+          profileId: schedule.profileId,
         });
         created += 1;
-      } catch {
+      } catch (error) {
+        this.logger.warn(
+          JSON.stringify({
+            event: 'schedule.run.failed',
+            scheduleId: schedule.id,
+            code:
+              (error as { response?: { code?: string } })?.response?.code ??
+              null,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
         failed += 1;
       }
     }
@@ -365,6 +389,7 @@ export class SchedulesService {
       createdByUserId: schedule.createdByUserId,
       analysisKind: schedule.analysisKind,
       scheduleId: schedule.id,
+      profileId: schedule.profileId,
     });
 
     return {
