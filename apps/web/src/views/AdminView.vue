@@ -2,6 +2,12 @@
   <div class="flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-6">
     <div class="grid min-h-0 flex-1 overflow-hidden rounded-2xl border border-border bg-card shadow-sm xl:grid-cols-[320px_minmax(0,1fr)_360px]">
       <section class="flex min-h-0 flex-col border-b border-border xl:border-b-0 xl:border-r">
+        <a
+          href="/admin/analysis-categories"
+          class="border-b border-border px-4 py-2 text-sm font-medium text-primary hover:underline"
+        >
+          Categorias de análise
+        </a>
         <div class="flex items-center gap-2 border-b border-border px-4 py-3">
           <UiInput v-model="newOrgName" placeholder="Nova organização" @keyup.enter="createOrg" />
           <UiButton size="icon" :disabled="!newOrgName.trim() || savingOrg" @click="createOrg">

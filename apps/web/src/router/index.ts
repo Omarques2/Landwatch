@@ -79,6 +79,11 @@ const router = createRouter({
           meta: { title: "Painel Admin", platformOnly: true },
         },
         {
+          path: "admin/analysis-categories",
+          component: () => import("../views/AnalysisCategoriesView.vue"),
+          meta: { title: "Categorias de análise", platformOnly: true },
+        },
+        {
           path: "fornecedores",
           component: () => import("../views/FornecedoresView.vue"),
           meta: { title: "Fornecedores", platformUserOnly: true },
