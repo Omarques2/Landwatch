@@ -2,6 +2,18 @@ import { Logger } from '@nestjs/common';
 import { AnalysisKind, Prisma } from '@prisma/client';
 import { AnalysisRunnerService } from './analysis-runner.service';
 
+const DEFAULT_SNAPSHOT = [
+  'SICAR',
+  'PRODES_AMZ_2024',
+  'PRODES_CERRADO_NB_2021',
+  'PRODES_LEGAL_AMZ_2023',
+  'PRODES_MATA_ATLANTICA_NB_2020',
+  'UNIDADES_CONSERVACAO',
+].map((datasetCode, index) => ({
+  datasetId: BigInt(index + 1),
+  datasetCode,
+}));
+
 function makePrismaMock() {
   const analysis = {
     updateMany: jest.fn(),
@@ -16,8 +28,12 @@ function makePrismaMock() {
     deleteMany: jest.fn(),
     createMany: jest.fn(),
   };
+  const analysisDataset = {
+    findMany: jest.fn().mockResolvedValue(DEFAULT_SNAPSHOT),
+  };
   return {
     analysis,
+    analysisDataset,
     analysisResult,
     analysisAttachmentEffective,
     $queryRaw: jest.fn(),
@@ -1194,5 +1210,178 @@ describe('AnalysisRunnerService', () => {
       expect(sqlText).toContain('i.overlap_pct_of_sicar');
       expect(sqlText).toContain('ST_GeometryType(i.geom) AS geometry_type');
     }
+  });
+
+  it('keeps only datasets from the analysis snapshot', async () => {
+    const prisma = makePrismaMock();
+    prisma.analysis.updateMany.mockResolvedValue({ count: 1 });
+    prisma.analysis.findUnique.mockResolvedValue({
+      id: 'analysis-1',
+      carKey: 'CAR-1',
+      analysisDate: new Date('2026-01-31'),
+      status: 'pending',
+      analysisDocs: [],
+    });
+    prisma.analysisDataset.findMany.mockResolvedValue([
+      { datasetId: 1n, datasetCode: 'SICAR' },
+      { datasetId: 2n, datasetCode: 'PRODES_AMZ_2024' },
+    ]);
+    const base = {
+      snapshot_date: '2026-01-01',
+      geometry_type: 'ST_Polygon',
+      sicar_area_m2: '100',
+      feature_area_m2: '10',
+      overlap_area_m2: '5',
+      overlap_pct_of_sicar: '5',
+    };
+    prisma.$queryRaw.mockResolvedValueOnce([
+      {
+        ...base,
+        category_code: 'SICAR',
+        dataset_code: 'SICAR',
+        snapshot_date: null,
+        feature_id: 1n,
+        geom_id: 101n,
+        feature_area_m2: null,
+        overlap_area_m2: null,
+        overlap_pct_of_sicar: null,
+      },
+      {
+        ...base,
+        category_code: 'PRODES',
+        dataset_code: 'PRODES_AMZ_2024',
+        feature_id: 2n,
+        geom_id: 102n,
+      },
+      {
+        ...base,
+        category_code: 'UCS',
+        dataset_code: 'UNIDADES_CONSERVACAO',
+        feature_id: 3n,
+        geom_id: 103n,
+      },
+    ]);
+    const deps = makeDeps();
+    const runner = new AnalysisRunnerService(
+      prisma as any,
+      deps.landwatchStatus as any,
+      deps.attachments as any,
+      deps.postprocess as any,
+      () => now,
+    );
+
+    await runner.processAnalysis('analysis-1');
+
+    const saved = prisma.analysisResult.createMany.mock.calls[0][0].data;
+    expect(saved.map((row: any) => row.datasetCode)).toEqual([
+      'SICAR',
+      'PRODES_AMZ_2024',
+    ]);
+    expect(prisma.$queryRaw.mock.calls[0][0].values).toContainEqual(['1', '2']);
+  });
+
+  it('fails a STANDARD analysis that has no dataset snapshot', async () => {
+    const prisma = makePrismaMock();
+    prisma.analysis.updateMany.mockResolvedValue({ count: 1 });
+    prisma.analysis.findUnique.mockResolvedValue({
+      id: 'analysis-1',
+      carKey: 'CAR-1',
+      analysisDate: new Date('2026-01-31'),
+      status: 'pending',
+      analysisDocs: [],
+    });
+    prisma.analysisDataset.findMany.mockResolvedValue([]);
+    const deps = makeDeps();
+    const runner = new AnalysisRunnerService(
+      prisma as any,
+      deps.landwatchStatus as any,
+      deps.attachments as any,
+      deps.postprocess as any,
+      () => now,
+    );
+
+    await runner.processAnalysis('analysis-1');
+
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.analysis.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'analysis-1' },
+        data: expect.objectContaining({ status: 'failed' }),
+      }),
+    );
+  });
+
+  it('does not read a dataset snapshot for DETER analyses', async () => {
+    const prisma = makePrismaMock();
+    prisma.analysis.updateMany.mockResolvedValue({ count: 1 });
+    prisma.analysis.findUnique.mockResolvedValue({
+      id: 'analysis-1',
+      carKey: 'CAR-1',
+      analysisDate: new Date('2026-01-31'),
+      analysisKind: AnalysisKind.DETER,
+      status: 'pending',
+      analysisDocs: [],
+    });
+    prisma.$queryRaw.mockResolvedValueOnce([]);
+    const deps = makeDeps();
+    const runner = new AnalysisRunnerService(
+      prisma as any,
+      deps.landwatchStatus as any,
+      deps.attachments as any,
+      deps.postprocess as any,
+      () => now,
+    );
+
+    await runner.processAnalysis('analysis-1');
+
+    expect(prisma.analysisDataset.findMany).not.toHaveBeenCalled();
+  });
+
+  it('passes snapshot dataset ids to every STANDARD intersection function', () => {
+    const prisma = makePrismaMock();
+    const deps = makeDeps();
+    const runner: any = new AnalysisRunnerService(
+      prisma as any,
+      deps.landwatchStatus as any,
+      deps.attachments as any,
+      deps.postprocess as any,
+      () => now,
+    );
+    const ids = ['10', '11'];
+    const queries = [
+      runner.buildStandardCurrentAreaQuery('landwatch', 'CAR-1', ids),
+      runner.buildStandardAsofAreaQuery(
+        'landwatch',
+        'CAR-1',
+        '2026-01-31',
+        ids,
+      ),
+      runner.buildStandardCurrentFastQuery('landwatch', 'CAR-1', ids),
+      runner.buildRadiusCurrentAreaQuery('landwatch', -10, -50, 1000, ids),
+      runner.buildRadiusAsofAreaQuery(
+        'landwatch',
+        -10,
+        -50,
+        1000,
+        '2026-01-31',
+        ids,
+      ),
+      runner.buildGeometryCurrentAreaQuery('landwatch', 'analysis-1', ids),
+      runner.buildGeometryAsofAreaQuery(
+        'landwatch',
+        'analysis-1',
+        '2026-01-31',
+        ids,
+      ),
+    ];
+    for (const query of queries) {
+      expect(extractSqlText(query)).toContain('p_dataset_ids =>');
+      expect(query.values).toContainEqual(ids);
+    }
+    expect(
+      extractSqlText(
+        runner.buildStandardCurrentAreaQuery('landwatch', 'CAR-1'),
+      ),
+    ).not.toContain('p_dataset_ids');
   });
 });

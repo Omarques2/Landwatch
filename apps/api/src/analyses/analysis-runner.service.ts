@@ -182,6 +182,31 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      let datasetIds: string[] | null = null;
+      let allowedDatasetCodes: Set<string> | null = null;
+      if (kind === AnalysisKind.STANDARD) {
+        const snapshot = await this.prisma.analysisDataset.findMany({
+          where: { analysisId },
+          select: { datasetId: true, datasetCode: true },
+        });
+        if (!snapshot.length) {
+          // Never fall back to "all datasets": that would silently change
+          // what the analysis covers.
+          await this.prisma.analysis.update({
+            where: { id: analysisId },
+            data: { status: 'failed', completedAt: this.nowProvider() },
+          });
+          this.logEvent('analysis.failed', {
+            analysisId,
+            reason: 'missing_dataset_snapshot',
+            durationMs: this.elapsedMs(startedAt),
+          });
+          return;
+        }
+        datasetIds = snapshot.map((row) => row.datasetId.toString());
+        allowedDatasetCodes = new Set(snapshot.map((row) => row.datasetCode));
+      }
+
       let rawIntersections: IntersectionRow[];
       let strategy: string;
       let usedFallback = false;
@@ -193,6 +218,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
           analysis.radiusM ?? 0,
           analysisDate,
           analysisId,
+          datasetIds,
         );
         rawIntersections = r.rows;
         strategy = 'radius_area';
@@ -201,6 +227,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
           schema,
           analysisId,
           analysisDate,
+          datasetIds,
         );
         rawIntersections = r.rows;
         strategy = 'geometry_area';
@@ -211,13 +238,20 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
           analysisDate,
           kind,
           analysisId,
+          datasetIds,
         );
         rawIntersections = r.rows;
         strategy = r.strategy;
         usedFallback = r.usedFallback;
       }
       const intersections = Array.isArray(rawIntersections)
-        ? rawIntersections.filter((row) => this.shouldKeepRow(row, kind))
+        ? rawIntersections.filter(
+            (row) =>
+              this.shouldKeepRow(row, kind) &&
+              (!allowedDatasetCodes ||
+                this.isBaseSicarIntersection(row) ||
+                allowedDatasetCodes.has(row.dataset_code)),
+          )
         : [];
       this.logEvent('analysis.intersections.query', {
         analysisId,
@@ -404,10 +438,17 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     return ['true', '1', 'yes', 'on'].includes(raw);
   }
 
+  private datasetIdsArg(datasetIds: string[] | null) {
+    return datasetIds
+      ? Prisma.sql`, p_dataset_ids => ${datasetIds}::bigint[]`
+      : Prisma.empty;
+  }
+
   private buildStandardAsofAreaQuery(
     schema: string,
     carKey: string,
     analysisDate: string,
+    datasetIds: string[] | null = null,
   ) {
     const functionName = this.isStandardAsofLegacyAreaEnabled()
       ? 'fn_intersections_asof_area_legacy'
@@ -415,18 +456,22 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     const fn = Prisma.raw(`"${schema}"."${functionName}"`);
     return Prisma.sql`
       WITH intersections AS (
-        SELECT * FROM ${fn}(${carKey}, ${analysisDate}::date)
+        SELECT * FROM ${fn}(${carKey}, ${analysisDate}::date${this.datasetIdsArg(datasetIds)})
       )
       SELECT ${AREA_INTERSECTION_COLUMNS}
       FROM intersections i
     `;
   }
 
-  private buildStandardCurrentAreaQuery(schema: string, carKey: string) {
+  private buildStandardCurrentAreaQuery(
+    schema: string,
+    carKey: string,
+    datasetIds: string[] | null = null,
+  ) {
     const fn = Prisma.raw(`"${schema}"."fn_intersections_current_area"`);
     return Prisma.sql`
       WITH intersections AS (
-        SELECT * FROM ${fn}(${carKey})
+        SELECT * FROM ${fn}(${carKey}${this.datasetIdsArg(datasetIds)})
       )
       SELECT ${AREA_INTERSECTION_COLUMNS}
       FROM intersections i
@@ -438,6 +483,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     lat: number,
     lng: number,
     radiusM: number,
+    datasetIds: string[] | null = null,
   ) {
     const fn = Prisma.raw(`"${schema}"."fn_intersections_current_area_geom"`);
     return Prisma.sql`
@@ -448,7 +494,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
         )::geometry AS geom
       ),
       intersections AS (
-        SELECT * FROM ${fn}((SELECT geom FROM subject))
+        SELECT * FROM ${fn}((SELECT geom FROM subject)${this.datasetIdsArg(datasetIds)})
       )
       SELECT ${AREA_INTERSECTION_COLUMNS}
       FROM intersections i
@@ -461,6 +507,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     lng: number,
     radiusM: number,
     analysisDate: string,
+    datasetIds: string[] | null = null,
   ) {
     const fn = Prisma.raw(`"${schema}"."fn_intersections_asof_area_geom"`);
     return Prisma.sql`
@@ -471,7 +518,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
         )::geometry AS geom
       ),
       intersections AS (
-        SELECT * FROM ${fn}((SELECT geom FROM subject), ${analysisDate}::date)
+        SELECT * FROM ${fn}((SELECT geom FROM subject), ${analysisDate}::date${this.datasetIdsArg(datasetIds)})
       )
       SELECT ${AREA_INTERSECTION_COLUMNS}
       FROM intersections i
@@ -485,11 +532,25 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     radiusM: number,
     analysisDate: string | undefined,
     analysisId: string,
+    datasetIds: string[] | null,
   ): Promise<{ rows: IntersectionRow[] }> {
     const query =
       analysisDate && !this.isCurrentAnalysisDate(analysisDate)
-        ? this.buildRadiusAsofAreaQuery(schema, lat, lng, radiusM, analysisDate)
-        : this.buildRadiusCurrentAreaQuery(schema, lat, lng, radiusM);
+        ? this.buildRadiusAsofAreaQuery(
+            schema,
+            lat,
+            lng,
+            radiusM,
+            analysisDate,
+            datasetIds,
+          )
+        : this.buildRadiusCurrentAreaQuery(
+            schema,
+            lat,
+            lng,
+            radiusM,
+            datasetIds,
+          );
     const startedAt = process.hrtime.bigint();
     const rows = await this.prisma.$queryRaw<IntersectionRow[]>(query);
     this.logEvent('analysis.intersections.query.raw', {
@@ -501,7 +562,11 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     return { rows };
   }
 
-  private buildGeometryCurrentAreaQuery(schema: string, analysisId: string) {
+  private buildGeometryCurrentAreaQuery(
+    schema: string,
+    analysisId: string,
+    datasetIds: string[] | null = null,
+  ) {
     const fn = Prisma.raw(`"${schema}"."fn_intersections_current_area_geom"`);
     return Prisma.sql`
       WITH subject AS (
@@ -510,7 +575,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
         WHERE analysis_id = ${analysisId}::uuid
       ),
       intersections AS (
-        SELECT * FROM ${fn}((SELECT geom FROM subject))
+        SELECT * FROM ${fn}((SELECT geom FROM subject)${this.datasetIdsArg(datasetIds)})
       )
       SELECT ${AREA_INTERSECTION_COLUMNS}
       FROM intersections i
@@ -521,6 +586,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     schema: string,
     analysisId: string,
     analysisDate: string,
+    datasetIds: string[] | null = null,
   ) {
     const fn = Prisma.raw(`"${schema}"."fn_intersections_asof_area_geom"`);
     return Prisma.sql`
@@ -530,7 +596,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
         WHERE analysis_id = ${analysisId}::uuid
       ),
       intersections AS (
-        SELECT * FROM ${fn}((SELECT geom FROM subject), ${analysisDate}::date)
+        SELECT * FROM ${fn}((SELECT geom FROM subject), ${analysisDate}::date${this.datasetIdsArg(datasetIds)})
       )
       SELECT ${AREA_INTERSECTION_COLUMNS}
       FROM intersections i
@@ -541,11 +607,17 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     schema: string,
     analysisId: string,
     analysisDate: string | undefined,
+    datasetIds: string[] | null,
   ): Promise<{ rows: IntersectionRow[] }> {
     const query =
       analysisDate && !this.isCurrentAnalysisDate(analysisDate)
-        ? this.buildGeometryAsofAreaQuery(schema, analysisId, analysisDate)
-        : this.buildGeometryCurrentAreaQuery(schema, analysisId);
+        ? this.buildGeometryAsofAreaQuery(
+            schema,
+            analysisId,
+            analysisDate,
+            datasetIds,
+          )
+        : this.buildGeometryCurrentAreaQuery(schema, analysisId, datasetIds);
     const startedAt = process.hrtime.bigint();
     const rows = await this.prisma.$queryRaw<IntersectionRow[]>(query);
     this.logEvent('analysis.intersections.query.raw', {
@@ -562,6 +634,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     carKey: string,
     analysisDate?: string,
     kind: AnalysisKind = AnalysisKind.STANDARD,
+    datasetIds: string[] | null = null,
   ) {
     if (kind === AnalysisKind.DETER) {
       if (analysisDate && !this.isCurrentAnalysisDate(analysisDate)) {
@@ -574,19 +647,28 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
       this.isCurrentAnalysisDate(analysisDate) &&
       this.isStandardCurrentFastIntersectionsEnabled()
     ) {
-      return this.buildStandardCurrentFastQuery(schema, carKey);
+      return this.buildStandardCurrentFastQuery(schema, carKey, datasetIds);
     }
     if (analysisDate && !this.isCurrentAnalysisDate(analysisDate)) {
-      return this.buildStandardAsofAreaQuery(schema, carKey, analysisDate);
+      return this.buildStandardAsofAreaQuery(
+        schema,
+        carKey,
+        analysisDate,
+        datasetIds,
+      );
     }
-    return this.buildStandardCurrentAreaQuery(schema, carKey);
+    return this.buildStandardCurrentAreaQuery(schema, carKey, datasetIds);
   }
 
-  private buildStandardCurrentFastQuery(schema: string, carKey: string) {
+  private buildStandardCurrentFastQuery(
+    schema: string,
+    carKey: string,
+    datasetIds: string[] | null = null,
+  ) {
     const fn = Prisma.raw(`"${schema}"."fn_intersections_current_simple"`);
     return Prisma.sql`
       WITH intersections AS (
-        SELECT * FROM ${fn}(${carKey})
+        SELECT * FROM ${fn}(${carKey}${this.datasetIdsArg(datasetIds)})
       )
       SELECT
         i.category_code,
@@ -612,11 +694,17 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     schema: string,
     carKey: string,
     analysisDate?: string,
+    datasetIds: string[] | null = null,
   ) {
     if (analysisDate && !this.isCurrentAnalysisDate(analysisDate)) {
-      return this.buildStandardAsofAreaQuery(schema, carKey, analysisDate);
+      return this.buildStandardAsofAreaQuery(
+        schema,
+        carKey,
+        analysisDate,
+        datasetIds,
+      );
     }
-    return this.buildStandardCurrentAreaQuery(schema, carKey);
+    return this.buildStandardCurrentAreaQuery(schema, carKey, datasetIds);
   }
 
   private getIntersectionsStrategy(
@@ -647,6 +735,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     analysisDate: string | undefined,
     kind: AnalysisKind,
     analysisId: string,
+    datasetIds: string[] | null,
   ): Promise<{
     rows: IntersectionRow[];
     strategy: IntersectionsQueryStrategy;
@@ -656,7 +745,13 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
     const queryStartedAt = process.hrtime.bigint();
     try {
       const rows = await this.prisma.$queryRaw<IntersectionRow[]>(
-        this.buildIntersectionsQuery(schema, carKey, analysisDate, kind),
+        this.buildIntersectionsQuery(
+          schema,
+          carKey,
+          analysisDate,
+          kind,
+          datasetIds,
+        ),
       );
       this.logEvent('analysis.intersections.query.raw', {
         analysisId,
@@ -681,7 +776,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
       );
       const fallbackStartedAt = process.hrtime.bigint();
       const rows = await this.prisma.$queryRaw<IntersectionRow[]>(
-        this.buildAreaFallbackQuery(schema, carKey, analysisDate),
+        this.buildAreaFallbackQuery(schema, carKey, analysisDate, datasetIds),
       );
       this.logEvent('analysis.intersections.query.raw', {
         analysisId,
