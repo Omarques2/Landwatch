@@ -8,6 +8,8 @@ import { mvBusy } from "@/state/landwatch-status";
 let routePath = "/analyses/new";
 let routeQuery: Record<string, string> = {};
 
+vi.mock("@/components/analyses/AnalysisCategorySelect.vue", () => ({ default: { template: "<div />" } }));
+
 vi.mock("@/api/http", () => ({
   http: {
     get: vi.fn(),

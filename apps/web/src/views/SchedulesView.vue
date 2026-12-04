@@ -128,6 +128,11 @@
           </UiSelect>
         </div>
 
+        <div v-if="form.analysisKind === 'STANDARD'" class="grid gap-2">
+          <UiLabel for="schedule-category">Categoria da análise</UiLabel>
+          <AnalysisCategorySelect id="schedule-category" v-model="form.analysisCategoryId" />
+        </div>
+
         <div class="grid gap-2">
           <UiLabel for="schedule-frequency">Frequência</UiLabel>
           <UiSelect
@@ -179,6 +184,7 @@ import {
   Select as UiSelect,
   Skeleton as UiSkeleton,
 } from '@/components/ui';
+import AnalysisCategorySelect from '@/components/analyses/AnalysisCategorySelect.vue';
 import { http } from '@/api/http';
 import { unwrapData, unwrapPaged, type ApiEnvelope } from '@/api/envelope';
 
@@ -213,10 +219,11 @@ const createModalOpen = ref(false);
 const runningNowId = ref<string | null>(null);
 const dashboardNewAlerts = ref(0);
 
-const form = reactive<{ farmId: string; analysisKind: AnalysisKind; frequency: ScheduleFrequency }>({
+const form = reactive<{ farmId: string; analysisKind: AnalysisKind; frequency: ScheduleFrequency; analysisCategoryId: string }>({
   farmId: '',
   analysisKind: 'STANDARD',
   frequency: 'DAILY',
+  analysisCategoryId: '',
 });
 
 function kindLabel(kind: AnalysisKind) {
@@ -312,6 +319,7 @@ async function createSchedule() {
       farmId: form.farmId,
       analysisKind: form.analysisKind,
       frequency: form.frequency,
+      analysisCategoryId: form.analysisKind === 'STANDARD' && form.analysisCategoryId ? form.analysisCategoryId : undefined,
     });
     const created = unwrapData(res.data);
     message.value = `Agendamento criado para ${created.farmName ?? 'fazenda selecionada'}.`;

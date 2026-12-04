@@ -254,6 +254,8 @@
           </div>
         </div>
 
+        <UiLabel for="analysis-category">Categoria da análise</UiLabel>
+        <AnalysisCategorySelect id="analysis-category" v-model="analysisCategoryId" />
         <UiLabel for="analysis-date">Data de referência (opcional)</UiLabel>
         <UiInput
           id="analysis-date"
@@ -795,6 +797,7 @@ import {
 import { useCoarsePointer } from "@/composables/useCoarsePointer";
 import { http } from "@/api/http";
 import { unwrapData, unwrapPaged, type ApiEnvelope } from "@/api/envelope";
+import AnalysisCategorySelect from "@/components/analyses/AnalysisCategorySelect.vue";
 import GtaUploadPanel from "@/components/gta/GtaUploadPanel.vue";
 import GtaReviewPanel from "@/components/gta/GtaReviewPanel.vue";
 import { extractGta, generateGtaAnalysis, type GtaExtractResponse } from "@/api/gta";
@@ -1041,6 +1044,7 @@ const canSearch = computed(() => {
   return parseCoordinate(center.lat, "lat") !== null && parseCoordinate(center.lng, "lng") !== null;
 });
 const canExportSearch = computed(() => Boolean(activeSearch.value?.vectorSource) || fallbackCars.value.length > 0);
+const analysisCategoryId = ref("");
 const analysisForm = reactive({
   farmId: "",
   farmName: "",
@@ -1213,6 +1217,7 @@ async function performSubmit() {
   const payload = {
     carKey: analysisForm.carKey.trim(),
     documents,
+    analysisCategoryId: analysisCategoryId.value || undefined,
     analysisDate: normalizedDate,
     farmId: analysisForm.farmId || undefined,
     farmName,
@@ -1264,6 +1269,7 @@ async function submitRadiusAnalysis() {
     lng,
     radiusMeters: Math.round(searchRadiusKm.value * 1000),
     name,
+    analysisCategoryId: analysisCategoryId.value || undefined,
     documents: analysisForm.documents.length ? [...analysisForm.documents] : undefined,
     analysisDate: normalizeAnalysisDate(analysisForm.analysisDate),
   };
@@ -1312,6 +1318,7 @@ async function submitGeometryAnalysis() {
   const formData = new FormData();
   formData.append("file", geometryFile.value!);
   formData.append("name", name);
+  if (analysisCategoryId.value) formData.append("analysisCategoryId", analysisCategoryId.value);
   const normalizedDate = normalizeAnalysisDate(analysisForm.analysisDate);
   if (normalizedDate) formData.append("analysisDate", normalizedDate);
   if (analysisForm.documents.length) {
