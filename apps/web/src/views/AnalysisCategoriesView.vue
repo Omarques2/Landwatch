@@ -1,5 +1,6 @@
 <template>
   <div class="flex h-full min-h-0 flex-col gap-4 overflow-auto p-4 md:p-6">
+    <RouterLink to="/admin" class="text-sm text-primary hover:underline">← Admin</RouterLink>
     <div class="flex items-center justify-between gap-2">
       <div>
         <h1 class="text-lg font-semibold">Categorias de análise</h1>
@@ -7,10 +8,14 @@
           Cada categoria define quais datasets uma análise consulta. Mudanças valem só para análises novas.
         </p>
       </div>
-      <UiButton data-testid="new-category" @click="openModal(null)">Nova categoria</UiButton>
+      <UiButton data-testid="new-category" :disabled="loading" @click="openModal(null)">Nova categoria</UiButton>
     </div>
 
-    <div v-if="loading" class="text-sm text-muted-foreground">Carregando...</div>
+    <div v-if="loadError" class="flex items-center gap-2 text-sm text-red-500" data-testid="load-error">
+      {{ loadError }}
+      <UiButton variant="outline" size="sm" data-testid="retry-load" @click="load">Tentar novamente</UiButton>
+    </div>
+    <div v-else-if="loading" class="text-sm text-muted-foreground">Carregando...</div>
     <div v-else class="grid gap-2">
       <div
         v-for="category in categories"
@@ -36,7 +41,7 @@
 
         <label class="grid gap-1 text-sm">
           Nome
-          <UiInput v-model="name" data-testid="category-name" :disabled="editing?.isSystem" />
+          <UiInput v-model="name" data-testid="category-name" maxlength="80" :disabled="editing?.isSystem" />
         </label>
 
         <label v-if="editing && !editing.isSystem" class="flex items-center gap-2 text-sm">
@@ -53,9 +58,13 @@
             Bases anuais a partir de
             <UiSelect v-model="allFamiliesMinYearText" class="w-32">
               <option value="">todos os anos</option>
-              <option v-for="year in allYears" :key="year" :value="String(year)">{{ year }}</option>
+              <option v-for="year in yearOptions(allYears, allFamiliesMinYearText)" :key="year" :value="String(year)">{{ year }}</option>
             </UiSelect>
           </label>
+        </div>
+
+        <div v-if="unknownFamilies.length" class="text-xs text-amber-600" data-testid="unknown-families">
+          Famílias fora do catálogo serão removidas ao salvar: {{ unknownFamilies.join(", ") }}
         </div>
 
         <div class="grid gap-3">
@@ -71,20 +80,28 @@
             >
               <label class="flex items-center gap-2">
                 <input
-                  v-model="selection[family.familyCode]!.selected"
+                  :checked="entry(family.familyCode).selected"
                   type="checkbox"
                   :data-testid="`family-${family.familyCode}`"
+                  @change="setSelected(family.familyCode, ($event.target as HTMLInputElement).checked)"
                 />
                 {{ family.familyCode }}
               </label>
-              <template v-if="family.years.length && selection[family.familyCode]!.selected">
+              <template v-if="family.years.length && entry(family.familyCode).selected">
                 <span class="text-xs text-muted-foreground">a partir de</span>
                 <UiSelect
-                  :model-value="String(selection[family.familyCode]!.minYear ?? '')"
-                  class="w-28"
-                  @update:model-value="selection[family.familyCode]!.minYear = $event ? Number($event) : null"
+                  :model-value="String(entry(family.familyCode).minYear ?? '')"
+                  class="w-32"
+                  @update:model-value="setMinYear(family.familyCode, $event)"
                 >
-                  <option v-for="year in family.years" :key="year" :value="String(year)">{{ year }}</option>
+                  <option value="">Todos os anos</option>
+                  <option
+                    v-for="year in yearOptions(family.years, entry(family.familyCode).minYear)"
+                    :key="year"
+                    :value="String(year)"
+                  >
+                    {{ year }}
+                  </option>
                 </UiSelect>
               </template>
             </div>
@@ -102,7 +119,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
+import { RouterLink } from "vue-router";
 import { Button as UiButton, Dialog as UiDialog, Input as UiInput, Select as UiSelect, useToast } from "@/components/ui";
 import {
   createAnalysisCategory,
@@ -123,6 +141,7 @@ const toast = useToast();
 const categories = ref<AnalysisCategory[]>([]);
 const families = ref<DatasetFamily[]>([]);
 const loading = ref(true);
+const loadError = ref("");
 
 const modalOpen = ref(false);
 const editing = ref<AnalysisCategory | null>(null);
@@ -148,13 +167,45 @@ function summary(category: AnalysisCategory) {
   return `${category.rules.length} família(s)`;
 }
 
+const unknownFamilies = computed(() => {
+  const known = new Set(families.value.map((family) => family.familyCode));
+  return (editing.value?.rules ?? []).map((rule) => rule.familyCode).filter((code) => !known.has(code));
+});
+
+function entry(code: string) {
+  return selection.value[code] ?? { selected: false, minYear: null };
+}
+
+function setSelected(code: string, selected: boolean) {
+  selection.value = { ...selection.value, [code]: { ...entry(code), selected } };
+}
+
+function setMinYear(code: string, value: string) {
+  selection.value = { ...selection.value, [code]: { ...entry(code), minYear: value ? Number(value) : null } };
+}
+
+function yearOptions(years: number[], current: number | string | null) {
+  const value = current === null || current === "" ? null : Number(current);
+  if (value === null || Number.isNaN(value) || years.includes(value)) return years;
+  return [...years, value].sort((a, b) => a - b);
+}
+
+// Families can arrive after the modal opened; keep what the user already chose.
+watch(families, (list) => {
+  if (!modalOpen.value) return;
+  selection.value = { ...selectionFromCategory(list, editing.value), ...selection.value };
+});
+
 async function load() {
   loading.value = true;
+  loadError.value = "";
   try {
     [categories.value, families.value] = await Promise.all([
       listAdminAnalysisCategories(),
       listDatasetFamilies(),
     ]);
+  } catch {
+    loadError.value = "Não foi possível carregar as categorias.";
   } finally {
     loading.value = false;
   }
@@ -174,8 +225,8 @@ function openModal(category: AnalysisCategory | null) {
 async function save() {
   const trimmed = name.value.trim();
   const rules = rulesFromSelection(families.value, selection.value);
-  if (trimmed.length < 2) {
-    formError.value = "Informe um nome com ao menos 2 caracteres.";
+  if (trimmed.length < 2 || trimmed.length > 80) {
+    formError.value = "Informe um nome com 2 a 80 caracteres.";
     return;
   }
   if (!includeAllFamilies.value && rules.length === 0) {
@@ -191,6 +242,7 @@ async function save() {
   };
   saving.value = true;
   formError.value = "";
+  let saved = false;
   try {
     if (editing.value) {
       await updateAnalysisCategory(editing.value.id, {
@@ -202,13 +254,14 @@ async function save() {
     }
     modalOpen.value = false;
     toast.push({ kind: "success", title: "Categoria salva" });
-    await load();
+    saved = true;
   } catch (err: any) {
     formError.value =
       err?.response?.data?.error?.message ?? err?.response?.data?.message ?? "Falha ao salvar a categoria.";
   } finally {
     saving.value = false;
   }
+  if (saved) await load();
 }
 
 onMounted(load);

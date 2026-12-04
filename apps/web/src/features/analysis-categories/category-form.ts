@@ -12,7 +12,7 @@ export function selectionFromCategory(
     const rule = rules.get(family.familyCode);
     selection[family.familyCode] = {
       selected: Boolean(rule),
-      minYear: rule?.minYear ?? family.years[0] ?? null,
+      minYear: rule?.minYear ?? null,
     };
   }
   return selection;

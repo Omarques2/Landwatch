@@ -7,9 +7,9 @@ const families = [
 ];
 
 describe("category-form", () => {
-  it("starts a new category with nothing selected and the first year as default", () => {
+  it("starts a new category with nothing selected and no year limit", () => {
     expect(selectionFromCategory(families, null)).toEqual({
-      PRODES_CERRADO_NB: { selected: false, minYear: 2010 },
+      PRODES_CERRADO_NB: { selected: false, minYear: null },
       UNIDADES_CONSERVACAO: { selected: false, minYear: null },
     });
   });
@@ -19,6 +19,13 @@ describe("category-form", () => {
       rules: [{ familyCode: "PRODES_CERRADO_NB", minYear: 2021 }],
     });
     expect(selection.PRODES_CERRADO_NB).toEqual({ selected: true, minYear: 2021 });
+  });
+
+  it("keeps a stored rule without year as null", () => {
+    const selection = selectionFromCategory(families, {
+      rules: [{ familyCode: "PRODES_CERRADO_NB", minYear: null }],
+    });
+    expect(selection.PRODES_CERRADO_NB).toEqual({ selected: true, minYear: null });
   });
 
   it("builds rules only for selected families, with a year only for annual ones", () => {

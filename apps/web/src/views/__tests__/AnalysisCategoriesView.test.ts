@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AnalysisCategoriesView from "@/views/AnalysisCategoriesView.vue";
 import {
@@ -34,6 +34,8 @@ vi.mock("@/components/ui", () => ({
   useToast: () => ({ push: vi.fn() }),
 }));
 
+const mountOpts = { global: { stubs: { RouterLink: RouterLinkStub } } };
+
 describe("AnalysisCategoriesView", () => {
   beforeEach(() => {
     (listAdminAnalysisCategories as ReturnType<typeof vi.fn>).mockResolvedValue([
@@ -57,14 +59,14 @@ describe("AnalysisCategoriesView", () => {
   });
 
   it("lists categories with their badges", async () => {
-    const wrapper = mount(AnalysisCategoriesView);
+    const wrapper = mount(AnalysisCategoriesView, mountOpts);
     await flushPromises();
     expect(wrapper.text()).toContain("Tier 1");
     expect(wrapper.text()).toContain("Padrão");
   });
 
   it("creates a category from the modal", async () => {
-    const wrapper = mount(AnalysisCategoriesView);
+    const wrapper = mount(AnalysisCategoriesView, mountOpts);
     await flushPromises();
 
     await wrapper.get('[data-testid="new-category"]').trigger("click");
@@ -79,5 +81,51 @@ describe("AnalysisCategoriesView", () => {
       allFamiliesMinYear: null,
       rules: [{ familyCode: "UNIDADES_CONSERVACAO", minYear: null }],
     });
+  });
+
+  it("does not crash when the modal is opened before the load resolves", async () => {
+    let resolveFamilies!: (value: unknown) => void;
+    (listDatasetFamilies as ReturnType<typeof vi.fn>).mockReturnValue(
+      new Promise((resolve) => {
+        resolveFamilies = resolve;
+      }),
+    );
+    const wrapper = mount(AnalysisCategoriesView, mountOpts);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="new-category"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="new-category"]').trigger("click");
+
+    resolveFamilies([
+      { familyCode: "UNIDADES_CONSERVACAO", categoryCode: "UCS", years: [], datasetCount: 1 },
+    ]);
+    await flushPromises();
+    await wrapper.get('[data-testid="new-category"]').trigger("click");
+    expect(wrapper.find('[data-testid="family-UNIDADES_CONSERVACAO"]').exists()).toBe(true);
+  });
+
+  it("shows a retry button when loading fails", async () => {
+    (listAdminAnalysisCategories as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("x"));
+    const wrapper = mount(AnalysisCategoriesView, mountOpts);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="load-error"]').text()).toContain("Não foi possível");
+
+    await wrapper.get('[data-testid="retry-load"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("Tier 1");
+  });
+
+  it("warns about rules whose family is not in the catalog", async () => {
+    (listAdminAnalysisCategories as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: "c-x", code: "X", name: "X cat", isDefault: false, isSystem: false, isActive: true,
+        includeAllFamilies: false, allFamiliesMinYear: null,
+        rules: [{ familyCode: "OLD_FAMILY", minYear: null }],
+      },
+    ]);
+    const wrapper = mount(AnalysisCategoriesView, mountOpts);
+    await flushPromises();
+    await wrapper.findAll("button").find((b) => b.text() === "Editar")!.trigger("click");
+    expect(wrapper.get('[data-testid="unknown-families"]').text()).toContain("OLD_FAMILY");
   });
 });
