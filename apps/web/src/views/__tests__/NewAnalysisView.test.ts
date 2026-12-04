@@ -8,7 +8,16 @@ import { mvBusy } from "@/state/landwatch-status";
 let routePath = "/analyses/new";
 let routeQuery: Record<string, string> = {};
 
-vi.mock("@/components/analyses/AnalysisCategorySelect.vue", () => ({ default: { template: "<div />" } }));
+vi.mock("@/components/analyses/AnalysisCategorySelect.vue", () => ({
+  default: {
+    props: ["modelValue"],
+    emits: ["update:modelValue"],
+    mounted() {
+      (this as any).$emit("update:modelValue", "cat-1");
+    },
+    template: "<div />",
+  },
+}));
 
 vi.mock("@/api/http", () => ({
   http: {
@@ -455,6 +464,41 @@ describe("NewAnalysisView", () => {
     expect(body).toBeInstanceOf(FormData);
     expect(body.get("name")).toBe("Fazendas do projeto");
     expect(body.get("file")).toBeInstanceOf(File);
+    expect(body.get("analysisCategoryId")).toBe("cat-1");
+  });
+
+  it("sends the selected analysis category in the CAR JSON payload", async () => {
+    (http.post as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      data: { data: { analysisId: "analysis-1" } },
+    });
+    const wrapper = mount(NewAnalysisView);
+    await wrapper.find("#analysis-name").setValue("Fazenda SP");
+    await wrapper.find("#analysis-car").setValue("SP-3534005-9F261A42DEE3433DBFEA5D81891B6121");
+    await wrapper.find('[data-testid="analysis-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(http.post).toHaveBeenCalledWith(
+      "/v1/analyses",
+      expect.objectContaining({ analysisCategoryId: "cat-1" }),
+    );
+  });
+
+  it("sends the selected analysis category in the radius JSON payload", async () => {
+    (http.post as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      data: { data: { analysisId: "analysis-radius-1" } },
+    });
+    const wrapper = mount(NewAnalysisView);
+    await wrapper.find('[data-testid="radius-mode-toggle"]').trigger("click");
+    await wrapper.find('[data-testid="radius-name"]').setValue("Raio");
+    await wrapper.find('[data-testid="gps-lat"]').setValue("-10");
+    await wrapper.find('[data-testid="gps-lng"]').setValue("-50");
+    await wrapper.find('[data-testid="analysis-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(http.post).toHaveBeenCalledWith(
+      "/v1/analyses/radius",
+      expect.objectContaining({ analysisCategoryId: "cat-1" }),
+    );
   });
 
   it("blocks submit on invalid CPF", async () => {

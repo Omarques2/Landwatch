@@ -18,6 +18,34 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: pushMock }),
 }));
 
+vi.mock('@/components/analyses/AnalysisCategorySelect.vue', () => ({
+  default: {
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    mounted() {
+      (this as any).$emit('update:modelValue', 'cat-1');
+    },
+    template: '<div />',
+  },
+}));
+
+function mockScheduleGets() {
+  (http.get as unknown as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+    if (url === '/v1/farms') {
+      return Promise.resolve({
+        data: { data: [{ id: 'farm-1', name: 'Farm 1', carKey: 'MT-123' }], meta: { page: 1, pageSize: 100, total: 1 } },
+      });
+    }
+    if (url === '/v1/schedules') {
+      return Promise.resolve({ data: { data: [], meta: { page: 1, pageSize: 50, total: 0 } } });
+    }
+    if (url === '/v1/dashboard/summary') {
+      return Promise.resolve({ data: { data: { counts: { newAlerts: 0 } } } });
+    }
+    return Promise.reject(new Error('unexpected request'));
+  });
+}
+
 describe('SchedulesView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -127,5 +155,35 @@ describe('SchedulesView', () => {
 
     expect(postMock).toHaveBeenCalledWith('/v1/schedules/schedule-1/run-now');
     expect(pushMock).toHaveBeenCalledWith('/analyses/analysis-1');
+  });
+
+  it('sends the analysis category for STANDARD schedules and omits it for DETER', async () => {
+    mockScheduleGets();
+    const postMock = http.post as unknown as ReturnType<typeof vi.fn>;
+    postMock.mockResolvedValue({ data: { data: { id: 'schedule-1', farmName: 'Farm 1' } } });
+
+    const wrapper = mount(SchedulesView);
+    await flushPromises();
+    await wrapper.get('[data-testid="open-new-schedule"]').trigger('click');
+    await nextTick();
+
+    (document.body.querySelector('[data-testid="schedule-create"]') as HTMLElement).click();
+    await flushPromises();
+    expect(postMock).toHaveBeenLastCalledWith(
+      '/v1/schedules',
+      expect.objectContaining({ analysisKind: 'STANDARD', analysisCategoryId: 'cat-1' }),
+    );
+
+    const kind = document.body.querySelector('[data-testid="schedule-kind-select"]') as HTMLSelectElement;
+    await wrapper.get('[data-testid="open-new-schedule"]').trigger('click');
+    await nextTick();
+    kind.value = 'DETER';
+    kind.dispatchEvent(new Event('change'));
+    await nextTick();
+    (document.body.querySelector('[data-testid="schedule-create"]') as HTMLElement).click();
+    await flushPromises();
+    const body = postMock.mock.calls.at(-1)![1];
+    expect(body.analysisKind).toBe('DETER');
+    expect(body.analysisCategoryId).toBeUndefined();
   });
 });
