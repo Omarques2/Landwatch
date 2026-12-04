@@ -232,6 +232,9 @@ model Analysis {
   publicRedactionEnabled        Boolean            @default(true) @map("public_redaction_enabled")
   analysisKind                  AnalysisKind       @default(STANDARD) @map("analysis_kind")
   scheduleId                    String?            @map("schedule_id") @db.Uuid
+  profileId                     String?            @map("profile_id") @db.Uuid
+  // Copy of the category name at creation time (shown in detail/PDF).
+  profileName                   String?            @map("profile_name")
 
   results             AnalysisResult[]
   cache               AnalysisCache?
@@ -242,12 +245,15 @@ model Analysis {
   org                 Org?                          @relation(fields: [orgId], references: [id], onDelete: SetNull)
   farm                Farm?                         @relation(fields: [farmId], references: [id], onDelete: SetNull)
   schedule            AnalysisSchedule?             @relation("ScheduleAnalyses", fields: [scheduleId], references: [id], onDelete: SetNull)
+  profile             AnalysisProfile?              @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  datasets            AnalysisDataset[]
 
   @@index([carKey], map: "analysis_car_key_idx")
   @@index([createdByUserId], map: "analysis_created_by_idx")
   @@index([farmId], map: "analysis_farm_id_idx")
   @@index([analysisKind], map: "analysis_kind_idx")
   @@index([scheduleId], map: "analysis_schedule_id_idx")
+  @@index([profileId], map: "analysis_profile_id_idx")
   @@index([status], map: "analysis_status_idx")
   @@index([pdfStatus], map: "analysis_pdf_status_idx")
   @@index([orgId, createdAt(sort: Desc)], map: "analysis_org_created_idx")
@@ -339,12 +345,15 @@ model AnalysisSchedule {
   createdByUserId String            @map("created_by_user_id") @db.Uuid
   createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  // null = default category (Tier 1) at run time.
+  profileId       String?           @map("profile_id") @db.Uuid
 
-  farm      Farm            @relation(fields: [farmId], references: [id], onDelete: Cascade)
-  org       Org?            @relation(fields: [orgId], references: [id], onDelete: Restrict)
-  createdBy User            @relation("UserSchedules", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  analyses  Analysis[]      @relation("ScheduleAnalyses")
+  farm      Farm             @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  org       Org?             @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  createdBy User             @relation("UserSchedules", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  analyses  Analysis[]       @relation("ScheduleAnalyses")
   alerts    AnalysisAlert[]
+  profile   AnalysisProfile? @relation(fields: [profileId], references: [id], onDelete: Restrict)
 
   @@index([farmId], map: "analysis_schedule_farm_id_idx")
   @@index([orgId], map: "analysis_schedule_org_id_idx")
@@ -390,6 +399,53 @@ model AnalysisCache {
 
   @@index([expiresAt], map: "analysis_cache_expires_idx")
   @@map("analysis_cache")
+  @@schema("app")
+}
+
+model AnalysisProfile {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code               String   @unique
+  name               String   @unique
+  isDefault          Boolean  @default(false) @map("is_default")
+  isSystem           Boolean  @default(false) @map("is_system")
+  includeAllFamilies Boolean  @default(false) @map("include_all_families")
+  allFamiliesMinYear Int?     @map("all_families_min_year")
+  isActive           Boolean  @default(true) @map("is_active")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  rules     AnalysisProfileRule[]
+  analyses  Analysis[]
+  schedules AnalysisSchedule[]
+
+  @@map("analysis_profile")
+  @@schema("app")
+}
+
+model AnalysisProfileRule {
+  profileId  String @map("profile_id") @db.Uuid
+  familyCode String @map("family_code")
+  minYear    Int?   @map("min_year")
+
+  profile AnalysisProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([profileId, familyCode])
+  @@map("analysis_profile_rule")
+  @@schema("app")
+}
+
+// Frozen list of datasets an analysis was run against. Written once, in the
+// same transaction that creates the analysis; a trigger blocks any change.
+model AnalysisDataset {
+  analysisId   String @map("analysis_id") @db.Uuid
+  datasetId    BigInt @map("dataset_id")
+  datasetCode  String @map("dataset_code")
+  categoryCode String @map("category_code")
+
+  analysis Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  @@id([analysisId, datasetCode])
+  @@map("analysis_dataset")
   @@schema("app")
 }
 
