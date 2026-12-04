@@ -29,10 +29,20 @@ type ProfileWithRules = Prisma.AnalysisProfileGetPayload<{
 function categoryCode(name: string): string {
   return name
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
+}
+
+function assertValidName(name: string) {
+  if (name.length < 2 || !categoryCode(name)) {
+    throw new BadRequestException({
+      code: 'ANALYSIS_CATEGORY_NAME_INVALID',
+      message:
+        'Informe um nome com ao menos 2 caracteres e uma letra ou número.',
+    });
+  }
 }
 
 function shape(profile: ProfileWithRules) {
@@ -86,6 +96,7 @@ export class AnalysisCategoriesService {
       CategoryInput,
   ) {
     const name = input.name.trim();
+    assertValidName(name);
     const rules = await this.validateRules(input.rules);
     this.assertNotEmpty(input.includeAllFamilies, rules);
     try {
@@ -94,7 +105,9 @@ export class AnalysisCategoriesService {
           code: categoryCode(name),
           name,
           includeAllFamilies: input.includeAllFamilies,
-          allFamiliesMinYear: input.allFamiliesMinYear ?? null,
+          allFamiliesMinYear: input.includeAllFamilies
+            ? (input.allFamiliesMinYear ?? null)
+            : null,
           rules: { create: rules },
         },
         include: { rules: true },
@@ -117,10 +130,16 @@ export class AnalysisCategoriesService {
       });
     }
     const name = input.name?.trim();
+    if (name !== undefined) assertValidName(name);
+    const nextIncludeAll =
+      typeof input.includeAllFamilies === 'boolean'
+        ? input.includeAllFamilies
+        : current.includeAllFamilies;
+    const nextIsActive =
+      typeof input.isActive === 'boolean' ? input.isActive : undefined;
     if (
       current.isSystem &&
-      ((name !== undefined && name !== current.name) ||
-        input.isActive === false)
+      ((name !== undefined && name !== current.name) || nextIsActive === false)
     ) {
       throw new BadRequestException({
         code: 'ANALYSIS_CATEGORY_SYSTEM_LOCKED',
@@ -128,22 +147,19 @@ export class AnalysisCategoriesService {
           'Categorias do sistema não podem ser renomeadas nem desativadas.',
       });
     }
-    if (input.isActive === false && current.isActive) {
+    if (nextIsActive === false && current.isActive) {
       const schedules = await this.prisma.analysisSchedule.count({
-        where: { profileId: id, isActive: true },
+        where: { profileId: id },
       });
       if (schedules > 0) {
         throw new ConflictException({
           code: 'ANALYSIS_CATEGORY_IN_USE',
-          message: `Categoria usada por ${schedules} agendamento(s) ativo(s).`,
+          message: `Categoria usada por ${schedules} agendamento(s).`,
         });
       }
     }
     const rules = input.rules ? await this.validateRules(input.rules) : null;
-    this.assertNotEmpty(
-      input.includeAllFamilies ?? current.includeAllFamilies,
-      rules ?? current.rules,
-    );
+    this.assertNotEmpty(nextIncludeAll, rules ?? current.rules);
     try {
       const updated = await this.prisma.$transaction(async (tx) => {
         if (rules) {
@@ -158,15 +174,15 @@ export class AnalysisCategoriesService {
                   code: current.isSystem ? current.code : categoryCode(name),
                 }
               : {}),
-            ...(input.includeAllFamilies !== undefined
+            ...(typeof input.includeAllFamilies === 'boolean'
               ? { includeAllFamilies: input.includeAllFamilies }
               : {}),
-            ...(input.allFamiliesMinYear !== undefined
-              ? { allFamiliesMinYear: input.allFamiliesMinYear }
-              : {}),
-            ...(input.isActive !== undefined
-              ? { isActive: input.isActive }
-              : {}),
+            ...(!nextIncludeAll
+              ? { allFamiliesMinYear: null }
+              : input.allFamiliesMinYear !== undefined
+                ? { allFamiliesMinYear: input.allFamiliesMinYear }
+                : {}),
+            ...(nextIsActive !== undefined ? { isActive: nextIsActive } : {}),
             ...(rules ? { rules: { create: rules } } : {}),
           },
           include: { rules: true },

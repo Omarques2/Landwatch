@@ -187,4 +187,109 @@ describe('AnalysisCategoriesService', () => {
       }),
     );
   });
+
+  it('blocks deactivation when any schedule uses the category', async () => {
+    const prisma = makePrisma();
+    prisma.analysisProfile.findUnique.mockResolvedValue(profileRow());
+    prisma.analysisSchedule.count.mockResolvedValue(1);
+    await expect(
+      makeService(prisma).update('cat-1', { isActive: false }),
+    ).rejects.toMatchObject({
+      response: { code: 'ANALYSIS_CATEGORY_IN_USE' },
+    });
+    expect(prisma.analysisSchedule.count).toHaveBeenCalledWith({
+      where: { profileId: 'cat-1' },
+    });
+  });
+
+  it('ignores null isActive/includeAllFamilies on update', async () => {
+    const prisma = makePrisma();
+    prisma.analysisProfile.findUnique.mockResolvedValue(profileRow());
+    prisma.analysisProfile.update.mockResolvedValue(profileRow());
+    await makeService(prisma).update('cat-1', {
+      isActive: null,
+      includeAllFamilies: null,
+    } as any);
+    const data = prisma.analysisProfile.update.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('isActive');
+    expect(data).not.toHaveProperty('includeAllFamilies');
+  });
+
+  it.each(['   ', '!!'])('rejects invalid name %p', async (name) => {
+    const rules = [{ familyCode: 'UNIDADES_CONSERVACAO', minYear: null }];
+    const prisma = makePrisma();
+    prisma.analysisProfile.findUnique.mockResolvedValue(profileRow());
+    const service = makeService(prisma);
+    await expect(
+      service.create({ name, includeAllFamilies: false, rules }),
+    ).rejects.toMatchObject({
+      response: { code: 'ANALYSIS_CATEGORY_NAME_INVALID' },
+    });
+    await expect(service.update('cat-1', { name })).rejects.toMatchObject({
+      response: { code: 'ANALYSIS_CATEGORY_NAME_INVALID' },
+    });
+  });
+
+  it('allows a rules-only update on a system category', async () => {
+    const prisma = makePrisma();
+    prisma.analysisProfile.findUnique.mockResolvedValue(
+      profileRow({ isSystem: true }),
+    );
+    prisma.analysisProfile.update.mockResolvedValue(profileRow());
+    await expect(
+      makeService(prisma).update('cat-1', {
+        rules: [{ familyCode: 'UNIDADES_CONSERVACAO', minYear: null }],
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('rejects duplicate families', async () => {
+    await expect(
+      makeService(makePrisma()).create({
+        name: 'Duplicada',
+        includeAllFamilies: false,
+        rules: [
+          { familyCode: 'UNIDADES_CONSERVACAO', minYear: null },
+          { familyCode: 'UNIDADES_CONSERVACAO', minYear: null },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'ANALYSIS_CATEGORY_FAMILY_INVALID' },
+    });
+  });
+
+  it('returns not found for unknown id', async () => {
+    const prisma = makePrisma();
+    prisma.analysisProfile.findUnique.mockResolvedValue(null);
+    await expect(
+      makeService(prisma).update('nope', { isActive: true }),
+    ).rejects.toMatchObject({
+      response: { code: 'ANALYSIS_CATEGORY_NOT_FOUND' },
+    });
+  });
+
+  it('accepts includeAllFamilies with no rules on create', async () => {
+    const prisma = makePrisma();
+    prisma.analysisProfile.create.mockResolvedValue(
+      profileRow({ includeAllFamilies: true, rules: [] }),
+    );
+    await expect(
+      makeService(prisma).create({
+        name: 'Todas',
+        includeAllFamilies: true,
+        rules: [],
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('rejects update leaving an empty category', async () => {
+    const prisma = makePrisma();
+    prisma.analysisProfile.findUnique.mockResolvedValue(profileRow());
+    await expect(
+      makeService(prisma).update('cat-1', {
+        rules: [],
+        includeAllFamilies: false,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'ANALYSIS_CATEGORY_EMPTY' } });
+  });
 });

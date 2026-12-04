@@ -1,6 +1,7 @@
 // apps/api/src/analysis-categories/dto/analysis-category.dto.ts
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsInt,
@@ -39,6 +40,7 @@ export class CreateAnalysisCategoryDto {
   allFamiliesMinYear?: number | null;
 
   @IsArray()
+  @ArrayMaxSize(500)
   @ValidateNested({ each: true })
   @Type(() => AnalysisCategoryRuleDto)
   rules!: AnalysisCategoryRuleDto[];
@@ -62,6 +64,7 @@ export class UpdateAnalysisCategoryDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(500)
   @ValidateNested({ each: true })
   @Type(() => AnalysisCategoryRuleDto)
   rules?: AnalysisCategoryRuleDto[];
