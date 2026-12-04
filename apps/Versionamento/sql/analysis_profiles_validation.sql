@@ -31,14 +31,15 @@ WHERE a.analysis_kind = 'DETER';
 WITH latest AS (
   SELECT id FROM app.analysis
   WHERE analysis_kind = 'STANDARD' AND status = 'completed'
-  ORDER BY completed_at DESC LIMIT 1
+  ORDER BY completed_at DESC NULLS LAST LIMIT 1
 )
 SELECT d.code
 FROM landwatch.lw_dataset d
 JOIN landwatch.lw_category c ON c.category_id = d.category_id
 WHERE c.code <> 'DETER'
+  AND upper(d.code) NOT LIKE 'DETER%'
   AND EXISTS (SELECT 1 FROM landwatch.lw_dataset_version v
-              WHERE v.dataset_id = d.dataset_id AND v.status = 'COMPLETED')
+              WHERE v.dataset_id = d.dataset_id AND v.status IN ('COMPLETED', 'SKIPPED_NO_CHANGES'))
   AND NOT EXISTS (SELECT 1 FROM app.analysis_dataset ad, latest
                   WHERE ad.analysis_id = latest.id AND ad.dataset_code = d.code);
 
@@ -49,6 +50,7 @@ DECLARE
   v_analysis uuid;
 BEGIN
   SELECT analysis_id INTO v_analysis FROM app.analysis_dataset LIMIT 1;
+  IF v_analysis IS NULL THEN RAISE EXCEPTION 'no analysis_dataset rows to test'; END IF;
   BEGIN
     UPDATE app.analysis_dataset SET category_code = category_code WHERE analysis_id = v_analysis;
     RAISE EXCEPTION 'FAIL: update allowed';

@@ -22,7 +22,7 @@ export type DatasetFamily = {
   datasetCount: number;
 };
 
-const ANNUAL_CODE = /^(.*)_(\d{4})$/;
+const ANNUAL_CODE = /^(.*)_((?:19|20)\d{2})$/;
 const MANDATORY_CATEGORIES = new Set(['SICAR', 'BIOMAS']);
 
 export function parseDatasetFamily(code: string): {
@@ -80,7 +80,10 @@ export function buildFamilyCatalog(catalog: CatalogDataset[]): DatasetFamily[] {
     families.set(familyCode, family);
   }
   return Array.from(families.values())
-    .map((family) => ({ ...family, years: [...family.years].sort((a, b) => a - b) }))
+    .map((family) => ({
+      ...family,
+      years: [...family.years].sort((a, b) => a - b),
+    }))
     .sort(
       (a, b) =>
         a.categoryCode.localeCompare(b.categoryCode) ||

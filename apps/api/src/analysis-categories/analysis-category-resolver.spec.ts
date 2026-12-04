@@ -7,9 +7,24 @@ function makeDb() {
     analysisProfile: { findFirst: jest.fn() },
     analysisDataset: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
     $queryRaw: jest.fn().mockResolvedValue([
-      { dataset_id: '1', dataset_code: 'CAR_MT', category_code: 'SICAR', has_completed_version: true },
-      { dataset_id: '2', dataset_code: 'PRODES_CERRADO_NB_2010', category_code: 'PRODES', has_completed_version: true },
-      { dataset_id: '3', dataset_code: 'PRODES_CERRADO_NB_2021', category_code: 'PRODES', has_completed_version: true },
+      {
+        dataset_id: '1',
+        dataset_code: 'CAR_MT',
+        category_code: 'SICAR',
+        has_completed_version: true,
+      },
+      {
+        dataset_id: '2',
+        dataset_code: 'PRODES_CERRADO_NB_2010',
+        category_code: 'PRODES',
+        has_completed_version: true,
+      },
+      {
+        dataset_id: '3',
+        dataset_code: 'PRODES_CERRADO_NB_2021',
+        category_code: 'PRODES',
+        has_completed_version: true,
+      },
     ]),
   };
 }
@@ -19,7 +34,13 @@ const TIER1 = {
   name: 'Tier 1',
   includeAllFamilies: false,
   allFamiliesMinYear: null,
-  rules: [{ profileId: 'profile-tier1', familyCode: 'PRODES_CERRADO_NB', minYear: 2020 }],
+  rules: [
+    {
+      profileId: 'profile-tier1',
+      familyCode: 'PRODES_CERRADO_NB',
+      minYear: 2020,
+    },
+  ],
 };
 
 describe('AnalysisCategoryResolver', () => {
@@ -67,20 +88,83 @@ describe('AnalysisCategoryResolver', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('filters out datasets without a completed version', async () => {
+    const db = makeDb();
+    db.analysisProfile.findFirst.mockResolvedValue(TIER1);
+    db.$queryRaw.mockResolvedValue([
+      {
+        dataset_id: '1',
+        dataset_code: 'CAR_MT',
+        category_code: 'SICAR',
+        has_completed_version: true,
+      },
+      {
+        dataset_id: '3',
+        dataset_code: 'PRODES_CERRADO_NB_2021',
+        category_code: 'PRODES',
+        has_completed_version: false,
+      },
+    ]);
+
+    const resolved = await new AnalysisCategoryResolver().resolve(db as any);
+
+    expect(resolved.datasets.map((row) => row.datasetCode)).toEqual(['CAR_MT']);
+  });
+
+  it('rejects a category that resolves no datasets', async () => {
+    const db = makeDb();
+    db.analysisProfile.findFirst.mockResolvedValue(TIER1);
+    db.$queryRaw.mockResolvedValue([]);
+
+    await expect(
+      new AnalysisCategoryResolver().resolve(db as any),
+    ).rejects.toMatchObject({ response: { code: 'ANALYSIS_CATEGORY_EMPTY' } });
+  });
+
+  it('does not write when the dataset list is empty', async () => {
+    const db = makeDb();
+
+    await new AnalysisCategoryResolver().persistSnapshot(
+      db as any,
+      'analysis-1',
+      {
+        profileId: 'p',
+        profileName: 'Tier 1',
+        datasets: [],
+      },
+    );
+
+    expect(db.analysisDataset.createMany).not.toHaveBeenCalled();
+  });
+
   it('persists the frozen dataset list', async () => {
     const db = makeDb();
 
-    await new AnalysisCategoryResolver().persistSnapshot(db as any, 'analysis-1', {
-      profileId: 'profile-tier1',
-      profileName: 'Tier 1',
-      datasets: [
-        { datasetId: '1', datasetCode: 'CAR_MT', categoryCode: 'SICAR', hasCompletedVersion: true },
-      ],
-    });
+    await new AnalysisCategoryResolver().persistSnapshot(
+      db as any,
+      'analysis-1',
+      {
+        profileId: 'profile-tier1',
+        profileName: 'Tier 1',
+        datasets: [
+          {
+            datasetId: '1',
+            datasetCode: 'CAR_MT',
+            categoryCode: 'SICAR',
+            hasCompletedVersion: true,
+          },
+        ],
+      },
+    );
 
     expect(db.analysisDataset.createMany).toHaveBeenCalledWith({
       data: [
-        { analysisId: 'analysis-1', datasetId: 1n, datasetCode: 'CAR_MT', categoryCode: 'SICAR' },
+        {
+          analysisId: 'analysis-1',
+          datasetId: 1n,
+          datasetCode: 'CAR_MT',
+          categoryCode: 'SICAR',
+        },
       ],
     });
   });

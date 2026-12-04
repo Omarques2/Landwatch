@@ -68,6 +68,9 @@ BEGIN
   VALUES ('COMPLETA', 'Completa', false, true, true, 2008);
 
   IF to_regclass('landwatch.lw_dataset') IS NULL THEN
+    IF EXISTS (SELECT 1 FROM app.analysis WHERE analysis_kind = 'STANDARD') THEN
+      RAISE EXCEPTION 'landwatch.lw_dataset missing but STANDARD analyses exist; cannot seed Tier 1 / backfill';
+    END IF;
     RETURN;
   END IF;
 
@@ -80,7 +83,7 @@ BEGIN
     WHERE c.code = 'PRODES'
       AND d.code !~ '^PRODES_(AMAZON_NB|LEGAL_AMZ)_'
       -- CASE keeps the cast away from non-annual codes (AND order is not guaranteed)
-      AND CASE WHEN d.code ~ '_[0-9]{4}$' THEN right(d.code, 4)::int < 2020 ELSE false END
+      AND CASE WHEN d.code ~ '_(19|20)[0-9]{2}$' THEN right(d.code, 4)::int < 2020 ELSE false END
   ) THEN
     RAISE EXCEPTION 'Tier 1 seed: PRODES < 2020 outside Amazon found; run this migration before the PRODES 2008-2019 ingest';
   END IF;
@@ -96,7 +99,7 @@ BEGIN
     FROM landwatch.lw_dataset d
     JOIN landwatch.lw_category c ON c.category_id = d.category_id
     LEFT JOIN LATERAL (
-      SELECT regexp_match(d.code, '^(.*)_([0-9]{4})$') AS m
+      SELECT regexp_match(d.code, '^(.*)_((?:19|20)[0-9]{2})$') AS m
     ) r ON true
     WHERE c.code NOT IN ('SICAR', 'BIOMAS', 'DETER')
       AND upper(d.code) NOT LIKE 'DETER%'
@@ -118,13 +121,16 @@ BEGIN
     SELECT min(v.loaded_at) AS first_loaded_at
     FROM landwatch.lw_dataset_version v
     WHERE v.dataset_id = d.dataset_id
-      AND v.status = 'COMPLETED'
+      AND v.status IN ('COMPLETED', 'SKIPPED_NO_CHANGES')
   ) fv ON true
   WHERE a.analysis_kind = 'STANDARD'
     AND c.code <> 'DETER'
     AND upper(d.code) NOT LIKE 'DETER%'
     AND fv.first_loaded_at IS NOT NULL
-    AND fv.first_loaded_at <= coalesce(a.completed_at, a.created_at);
+    -- bulk_ingest re-runs reset loaded_at to now(); least() with the dataset
+    -- creation date keeps long-standing datasets from looking newer than the
+    -- analyses that already ran on them.
+    AND least(fv.first_loaded_at, d.created_at) <= coalesce(a.completed_at, a.created_at);
 END $$;
 
 -- Immutability. Rows are inserted only while the analysis is pending (same

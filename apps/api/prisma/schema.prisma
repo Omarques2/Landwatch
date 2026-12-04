@@ -402,6 +402,8 @@ model AnalysisCache {
   @@schema("app")
 }
 
+// The partial unique index analysis_profile_single_default (at most one default
+// category) lives only in the migration SQL.
 model AnalysisProfile {
   id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   code               String   @unique
@@ -412,7 +414,7 @@ model AnalysisProfile {
   allFamiliesMinYear Int?     @map("all_families_min_year")
   isActive           Boolean  @default(true) @map("is_active")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   rules     AnalysisProfileRule[]
   analyses  Analysis[]
@@ -436,6 +438,7 @@ model AnalysisProfileRule {
 
 // Frozen list of datasets an analysis was run against. Written once, in the
 // same transaction that creates the analysis; a trigger blocks any change.
+// The immutability trigger analysis_dataset_guard lives only in SQL.
 model AnalysisDataset {
   analysisId   String @map("analysis_id") @db.Uuid
   datasetId    BigInt @map("dataset_id")

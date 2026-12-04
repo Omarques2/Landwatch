@@ -13,7 +13,7 @@ function ds(
   hasCompletedVersion = true,
 ): CatalogDataset {
   return {
-    datasetId: String(datasetCode.length),
+    datasetId: datasetCode,
     datasetCode,
     categoryCode,
     hasCompletedVersion,
@@ -41,6 +41,13 @@ describe('parseDatasetFamily', () => {
     expect(parseDatasetFamily('PRODES_CERRADO_NB_2021')).toEqual({
       familyCode: 'PRODES_CERRADO_NB',
       year: 2021,
+    });
+  });
+
+  it('treats implausible years as non-annual', () => {
+    expect(parseDatasetFamily('X_0001')).toEqual({
+      familyCode: 'X_0001',
+      year: null,
     });
   });
 
@@ -113,6 +120,29 @@ describe('selectProfileDatasets', () => {
       CATALOG,
     );
     expect(codes(selected)).toContain('PRODES_PAMPA_NB_2000');
+  });
+
+  it('keeps every year when includeAllFamilies has no minimum year', () => {
+    const selected = selectProfileDatasets(
+      { includeAllFamilies: true, allFamiliesMinYear: null },
+      [],
+      CATALOG,
+    );
+    expect(codes(selected)).toContain('PRODES_PAMPA_NB_2000');
+  });
+
+  it('keeps all years of an annual family whose rule has no minimum year', () => {
+    const selected = selectProfileDatasets(
+      { includeAllFamilies: false, allFamiliesMinYear: null },
+      [{ familyCode: 'PRODES_CERRADO_NB', minYear: null }],
+      CATALOG,
+    );
+    expect(codes(selected)).toEqual([
+      'CAR_MT',
+      'BIOMAS',
+      'PRODES_CERRADO_NB_2010',
+      'PRODES_CERRADO_NB_2021',
+    ]);
   });
 
   it('skips datasets without a completed version', () => {

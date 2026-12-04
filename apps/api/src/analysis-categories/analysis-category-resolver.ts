@@ -63,6 +63,12 @@ export class AnalysisCategoryResolver {
       })),
       catalog,
     );
+    if (!datasets.length) {
+      throw new BadRequestException({
+        code: 'ANALYSIS_CATEGORY_EMPTY',
+        message: 'A categoria não resolve nenhum dataset disponível.',
+      });
+    }
     return { profileId: profile.id, profileName: profile.name, datasets };
   }
 
@@ -79,7 +85,7 @@ export class AnalysisCategoryResolver {
           SELECT 1
           FROM ${Prisma.raw(`"${schema}"."lw_dataset_version"`)} v
           WHERE v.dataset_id = d.dataset_id
-            AND v.status = 'COMPLETED'
+            AND v.status IN ('COMPLETED', 'SKIPPED_NO_CHANGES')
         ) AS has_completed_version
       FROM ${Prisma.raw(`"${schema}"."lw_dataset"`)} d
       JOIN ${Prisma.raw(`"${schema}"."lw_category"`)} c
