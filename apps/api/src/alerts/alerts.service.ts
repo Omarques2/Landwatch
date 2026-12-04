@@ -5,6 +5,7 @@ import {
   Prisma,
   type AnalysisResult,
 } from '@prisma/client';
+import { landwatchSchema } from '../analysis-categories/analysis-category-resolver';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -25,7 +26,7 @@ export class AlertsService {
         id: { not: input.analysisId },
       },
       orderBy: { completedAt: 'desc' },
-      select: { id: true },
+      select: { id: true, completedAt: true },
     });
 
     if (!previous?.id) {
@@ -50,8 +51,18 @@ export class AlertsService {
       input.analysisKind,
     );
 
+    const outOfScope =
+      input.analysisKind === AnalysisKind.STANDARD
+        ? await this.datasetsOutsidePreviousCategory(
+            previous.id,
+            previous.completedAt,
+            input.analysisId,
+          )
+        : new Set<string>();
     const newKeys = Array.from(currentKeys).filter(
-      (key) => !previousKeys.has(key),
+      (key) =>
+        !previousKeys.has(key) &&
+        !outOfScope.has(key.slice(0, key.lastIndexOf(':'))),
     );
     if (newKeys.length === 0) {
       return null;
@@ -74,6 +85,50 @@ export class AlertsService {
         } as Prisma.InputJsonValue,
       },
     });
+  }
+
+  // Datasets in the current analysis that the previous one did not cover even
+  // though they were already loaded: excluded by its category, so their
+  // intersections are not "new".
+  private async datasetsOutsidePreviousCategory(
+    previousId: string,
+    previousCompletedAt: Date | null,
+    currentId: string,
+  ): Promise<Set<string>> {
+    const rows = await this.prisma.analysisDataset.findMany({
+      where: { analysisId: { in: [previousId, currentId] } },
+      select: { analysisId: true, datasetCode: true },
+    });
+    const previousCodes = new Set(
+      rows
+        .filter((row) => row.analysisId === previousId)
+        .map((row) => row.datasetCode),
+    );
+    const candidates = rows
+      .filter(
+        (row) =>
+          row.analysisId === currentId && !previousCodes.has(row.datasetCode),
+      )
+      .map((row) => row.datasetCode);
+    if (!previousCodes.size || !candidates.length || !previousCompletedAt) {
+      return new Set();
+    }
+    const schema = landwatchSchema();
+    const existed = await this.prisma.$queryRaw<Array<{ code: string }>>(
+      Prisma.sql`
+      SELECT d.code
+      FROM ${Prisma.raw(`"${schema}"."lw_dataset"`)} d
+      WHERE d.code IN (${Prisma.join(candidates)})
+        AND EXISTS (
+          SELECT 1
+          FROM ${Prisma.raw(`"${schema}"."lw_dataset_version"`)} v
+          WHERE v.dataset_id = d.dataset_id
+            AND v.status = 'COMPLETED'
+            AND v.loaded_at <= ${previousCompletedAt}
+        )
+    `,
+    );
+    return new Set((existed ?? []).map((row) => row.code));
   }
 
   async countNew() {

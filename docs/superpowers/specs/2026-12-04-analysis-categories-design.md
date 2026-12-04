@@ -106,7 +106,7 @@ O endpoint de automação não recebe categoria: sempre Tier 1 (padrão). Respos
 ### 5.4 Agendamentos e alertas
 
 - Agendamento guarda `profile_id` (null = Tier 1); cada execução cria a análise com essa categoria.
-- Comparação de novas interseções considera só datasets presentes nas duas análises comparadas.
+- Interseção "nova" de um dataset que já existia quando a análise anterior rodou, mas ficou fora da categoria dela, não gera alerta. Dataset carregado depois (ex.: PRODES do ano novo) continua gerando alerta.
 
 ## 6. API
 
