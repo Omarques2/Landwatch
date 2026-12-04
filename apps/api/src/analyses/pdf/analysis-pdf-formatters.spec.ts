@@ -65,6 +65,25 @@ describe('analysis-pdf-formatters', () => {
       }),
     ).toBe('justified');
     expect(
+      getAnalysisDatasetStatusKind({
+        hit: true,
+        justificationStatus: 'full',
+        totalHits: 2,
+        justifiedHits: 2,
+        laudoHits: 2,
+      }),
+    ).toBe('laudo');
+    expect(
+      getAnalysisDatasetStatusKind({
+        hit: true,
+        justificationStatus: 'full',
+        totalHits: 2,
+        justifiedHits: 2,
+        laudoHits: 1,
+      }),
+    ).toBe('justified');
+    expect(getAnalysisDatasetStatusLabel('laudo')).toBe('Laudo Técnico');
+    expect(
       getAnalysisDatasetLegendKinds([
         {
           items: [
@@ -77,7 +96,7 @@ describe('analysis-pdf-formatters', () => {
       ]).map(getAnalysisDatasetStatusLabel),
     ).toEqual([
       'Sem interseção',
-      'Laudo Técnico',
+      'Justificativa técnica',
       'Parcialmente justificada',
       'Com interseção',
     ]);

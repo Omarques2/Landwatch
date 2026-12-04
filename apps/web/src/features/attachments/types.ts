@@ -17,6 +17,7 @@ export type CategoryRow = {
   name: string;
   description?: string | null;
   isJustification?: boolean;
+  hidesInPublic?: boolean;
   requiresApproval?: boolean;
   isPublicDefault?: boolean;
   isActive?: boolean;

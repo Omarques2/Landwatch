@@ -814,6 +814,44 @@ describe('AnalysesService', () => {
     expect(deps.detail.getGeoJsonById).not.toHaveBeenCalled();
   });
 
+  it('serves public views from the internal path unless a laudo hides features', async () => {
+    const prisma: any = makePrismaMock();
+    const deps = makeDeps();
+    prisma.analysis.findUnique = jest
+      .fn()
+      .mockResolvedValue({ status: 'completed', publicRedactionEnabled: true });
+    prisma.analysisAttachmentEffective = {
+      count: jest.fn().mockResolvedValue(0),
+    };
+    deps.cache.get.mockResolvedValue(null);
+    deps.detail.getById.mockResolvedValue({
+      id: 'analysis-1',
+      overlapStatus: 'ready',
+    });
+    const service = new AnalysesService(
+      prisma,
+      deps.runner as any,
+      deps.detail as any,
+      deps.cache as any,
+      deps.vectorMap as any,
+      deps.postprocess as any,
+      deps.pdf as any,
+      deps.landwatchStatus as any,
+      () => now,
+    );
+
+    await service.getPublicById('analysis-1');
+    expect(deps.detail.getById).toHaveBeenLastCalledWith('analysis-1');
+
+    prisma.analysisAttachmentEffective.count.mockResolvedValue(1);
+    await service.getPublicById('analysis-1');
+    expect(deps.detail.getById).toHaveBeenLastCalledWith(
+      'analysis-1',
+      'public',
+    );
+    expect(deps.cache.set).toHaveBeenCalledTimes(1);
+  });
+
   it('includes carBounds in vector map contract when metadata provides them', async () => {
     const prisma = makePrismaMock();
     const deps = makeDeps();

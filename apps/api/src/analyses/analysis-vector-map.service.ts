@@ -2,6 +2,12 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { AnalysisKind, Prisma, SubjectType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  type AnalysisAudience,
+  type AnalysisPublicRedaction,
+  fetchPublicRedaction,
+  hiddenResultsFilterSql,
+} from './analysis-public-redaction';
 import { ANALYSIS_VECTOR_TILE_VERSION } from './analysis-cache.constants';
 
 export type AnalysisVectorLegendItem = {
@@ -93,6 +99,12 @@ export class AnalysisVectorMapService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  private resolveRedaction(id: string, audience: AnalysisAudience) {
+    return audience === 'public'
+      ? fetchPublicRedaction(this.prisma, this.getSchema(), id)
+      : Promise.resolve(null);
+  }
+
   private getSchema() {
     return assertIdentifier(
       process.env.LANDWATCH_SCHEMA ?? 'landwatch',
@@ -103,8 +115,9 @@ export class AnalysisVectorMapService {
   async getVectorMapById(
     id: string,
     tileBasePath: string,
+    audience: AnalysisAudience = 'internal',
   ): Promise<AnalysisVectorMapContract> {
-    const metadata = await this.getVectorMapMetadataById(id);
+    const metadata = await this.getVectorMapMetadataById(id, audience);
     if (!metadata.bounds) {
       return {
         renderMode: 'mvt',
@@ -129,6 +142,7 @@ export class AnalysisVectorMapService {
 
   async getVectorMapMetadataById(
     id: string,
+    audience: AnalysisAudience = 'internal',
   ): Promise<AnalysisVectorMapMetadata> {
     const analysis = await this.prisma.analysis.findUnique({
       where: { id },
@@ -165,10 +179,11 @@ export class AnalysisVectorMapService {
 
     const analysisDate = analysis.analysisDate.toISOString().slice(0, 10);
     const analysisKind = analysis.analysisKind ?? AnalysisKind.STANDARD;
+    const redaction = await this.resolveRedaction(id, audience);
     const [bounds, carBounds, legendItems] = await Promise.all([
-      this.fetchBounds(id, analysisDate, analysisKind),
+      this.fetchBounds(id, analysisDate, analysisKind, redaction),
       this.fetchCarBounds(id, analysisDate, analysisKind),
-      this.fetchLegendItems(id, analysisDate, analysisKind),
+      this.fetchLegendItems(id, analysisDate, analysisKind, redaction),
     ]);
     const subjectBounds =
       analysis.subjectType === SubjectType.GEOMETRY
@@ -204,6 +219,7 @@ export class AnalysisVectorMapService {
     x: number,
     y: number,
     ifNoneMatch?: string | string[],
+    audience: AnalysisAudience = 'internal',
   ): Promise<AnalysisVectorTileResponse> {
     const analysis = await this.prisma.analysis.findUnique({
       where: { id },
@@ -222,7 +238,14 @@ export class AnalysisVectorMapService {
       });
     }
 
-    const etag = this.buildTileEtag(id, z, x, y, analysis.completedAt);
+    const etag = this.buildTileEtag(
+      id,
+      z,
+      x,
+      y,
+      analysis.completedAt,
+      audience,
+    );
     const normalizedIfNoneMatch = Array.isArray(ifNoneMatch)
       ? ifNoneMatch[0]
       : ifNoneMatch;
@@ -249,6 +272,9 @@ export class AnalysisVectorMapService {
     const analysisDate = analysis.analysisDate.toISOString().slice(0, 10);
     const analysisKind = analysis.analysisKind ?? AnalysisKind.STANDARD;
     const whereByKind = this.buildResultWhereByKind(analysisKind);
+    const hiddenFilter = hiddenResultsFilterSql(
+      await this.resolveRedaction(id, audience),
+    );
     const rows = await this.prisma.$queryRaw<
       Array<{ tile: Uint8Array | Buffer | null }>
     >(
@@ -330,6 +356,7 @@ export class AnalysisVectorMapService {
             ON p.pack_id = h_attr.pack_id
           WHERE r.analysis_id = ${id}::uuid
             ${whereByKind}
+            ${hiddenFilter}
         ),
         tile_rows AS (
           SELECT
@@ -423,8 +450,9 @@ export class AnalysisVectorMapService {
     x: number,
     y: number,
     completedAt: Date | null,
+    audience: AnalysisAudience = 'internal',
   ) {
-    const basis = `${ANALYSIS_VECTOR_TILE_VERSION}:${analysisId}:${z}:${x}:${y}:${completedAt?.toISOString() ?? 'pending'}`;
+    const basis = `${ANALYSIS_VECTOR_TILE_VERSION}:${audience}:${analysisId}:${z}:${x}:${y}:${completedAt?.toISOString() ?? 'pending'}`;
     return `"${createHash('sha1').update(basis).digest('hex')}"`;
   }
 
@@ -432,6 +460,7 @@ export class AnalysisVectorMapService {
     id: string,
     analysisDate: string,
     analysisKind: AnalysisKind,
+    redaction: AnalysisPublicRedaction | null = null,
   ) {
     const schema = this.getSchema();
     const whereByKind = this.buildResultWhereByKind(analysisKind);
@@ -454,6 +483,7 @@ export class AnalysisVectorMapService {
           ON g_hist.geom_id = h_geom.geom_id
         WHERE r.analysis_id = ${id}::uuid
           ${whereByKind}
+          ${hiddenResultsFilterSql(redaction)}
       ),
       extent AS (
         SELECT ST_Extent(geom_4326) AS bounds
@@ -600,6 +630,7 @@ export class AnalysisVectorMapService {
     id: string,
     analysisDate: string,
     analysisKind: AnalysisKind,
+    redaction: AnalysisPublicRedaction | null = null,
   ) {
     const schema = this.getSchema();
     const whereByKind = this.buildResultWhereByKind(analysisKind);
@@ -661,6 +692,7 @@ export class AnalysisVectorMapService {
         ON p.pack_id = h_attr.pack_id
       WHERE r.analysis_id = ${id}::uuid
         ${whereByKind}
+        ${hiddenResultsFilterSql(redaction)}
       ORDER BY r.dataset_code, r.feature_id
     `);
 

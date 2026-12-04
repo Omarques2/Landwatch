@@ -28,6 +28,10 @@ export class CreateAttachmentCategoryDto {
 
   @IsOptional()
   @IsBoolean()
+  hidesInPublic?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   requiresApproval?: boolean;
 
   @IsOptional()

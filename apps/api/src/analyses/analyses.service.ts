@@ -22,6 +22,7 @@ import {
   type AnalysisGeoJsonCollection,
 } from './analysis-detail.service';
 import { AnalysisCacheService } from './analysis-cache.service';
+import { hasPublicRedaction } from './analysis-public-redaction';
 import {
   AnalysisVectorMapService,
   type AnalysisVectorMapContract,
@@ -1086,6 +1087,63 @@ export class AnalysesService {
       }),
     );
     return collection;
+  }
+
+  // Public views (public page and API) hide laudo-covered features. Analyses
+  // without any hidden feature reuse the cached internal payloads; redacted
+  // ones are rare and computed live.
+  async getPublicById(id: string) {
+    if (!(await hasPublicRedaction(this.prisma, id))) return this.getById(id);
+    const detail = await this.detail.getById(id, 'public');
+    if (this.isOverlapPending(detail)) {
+      await this.postprocess.enqueueOverlapMetrics(id);
+    }
+    return detail;
+  }
+
+  async getPublicMapById(id: string, tolerance?: number) {
+    if (!(await hasPublicRedaction(this.prisma, id))) {
+      return this.getMapById(id, tolerance);
+    }
+    return this.detail.getMapById(id, this.safeTolerance(tolerance), 'public');
+  }
+
+  async getPublicGeoJsonById(id: string, tolerance?: number) {
+    if (!(await hasPublicRedaction(this.prisma, id))) {
+      return this.getGeoJsonById(id, tolerance);
+    }
+    return this.detail.getGeoJsonById(
+      id,
+      this.safeTolerance(tolerance),
+      'public',
+    );
+  }
+
+  async getPublicVectorMapById(id: string, tileBasePath: string) {
+    if (!(await hasPublicRedaction(this.prisma, id))) {
+      return this.getVectorMapById(id, tileBasePath);
+    }
+    const metadata = await this.vectorMap.getVectorMapMetadataById(
+      id,
+      'public',
+    );
+    return this.buildVectorMapContract(metadata, tileBasePath);
+  }
+
+  async getPublicVectorTileById(
+    id: string,
+    z: number,
+    x: number,
+    y: number,
+    ifNoneMatch?: string | string[],
+  ) {
+    return this.vectorMap.getVectorTileById(id, z, x, y, ifNoneMatch, 'public');
+  }
+
+  private safeTolerance(tolerance?: number) {
+    return typeof tolerance === 'number' && Number.isFinite(tolerance)
+      ? Math.min(Math.max(tolerance, 0), 0.01)
+      : 0.0001;
   }
 
   async getPdfById(id: string, context: AnalysisPdfRequestContext) {

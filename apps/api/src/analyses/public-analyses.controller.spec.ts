@@ -7,9 +7,9 @@ import { AnalysesService } from './analyses.service';
 describe('PublicAnalysesController', () => {
   it('forwards get/map/geojson to service without requiring a token', async () => {
     const analysesService = {
-      getById: jest.fn().mockResolvedValue({ id: 'analysis-1' }),
-      getMapById: jest.fn().mockResolvedValue([]),
-      getGeoJsonById: jest
+      getPublicById: jest.fn().mockResolvedValue({ id: 'analysis-1' }),
+      getPublicMapById: jest.fn().mockResolvedValue([]),
+      getPublicGeoJsonById: jest
         .fn()
         .mockResolvedValue({ type: 'FeatureCollection' }),
     };
@@ -23,12 +23,12 @@ describe('PublicAnalysesController', () => {
     await controller.getMap('analysis-1', '0.001');
     await controller.getGeoJson('analysis-1', '0.001');
 
-    expect(analysesService.getById).toHaveBeenCalledWith('analysis-1');
-    expect(analysesService.getMapById).toHaveBeenCalledWith(
+    expect(analysesService.getPublicById).toHaveBeenCalledWith('analysis-1');
+    expect(analysesService.getPublicMapById).toHaveBeenCalledWith(
       'analysis-1',
       0.001,
     );
-    expect(analysesService.getGeoJsonById).toHaveBeenCalledWith(
+    expect(analysesService.getPublicGeoJsonById).toHaveBeenCalledWith(
       'analysis-1',
       0.001,
     );
@@ -36,9 +36,9 @@ describe('PublicAnalysesController', () => {
 
   it('streams downloadable public geojson', async () => {
     const analysesService = {
-      getById: jest.fn(),
-      getMapById: jest.fn(),
-      getGeoJsonById: jest
+      getPublicById: jest.fn(),
+      getPublicMapById: jest.fn(),
+      getPublicGeoJsonById: jest
         .fn()
         .mockResolvedValue({ type: 'FeatureCollection' }),
     };
@@ -55,7 +55,7 @@ describe('PublicAnalysesController', () => {
       '0.001',
     );
 
-    expect(analysesService.getGeoJsonById).toHaveBeenCalledWith(
+    expect(analysesService.getPublicGeoJsonById).toHaveBeenCalledWith(
       'analysis-1',
       0.001,
     );
@@ -72,9 +72,9 @@ describe('PublicAnalysesController', () => {
 
   it('streams public backend pdf with download headers', async () => {
     const analysesService = {
-      getById: jest.fn(),
-      getMapById: jest.fn(),
-      getGeoJsonById: jest.fn(),
+      getPublicById: jest.fn(),
+      getPublicMapById: jest.fn(),
+      getPublicGeoJsonById: jest.fn(),
       getPdfById: jest.fn().mockResolvedValue({
         buffer: Buffer.from('%PDF-public'),
         filename: 'Sigfarm-LandWatch-Fazenda-2026-02-12-analysis-1.pdf',

@@ -47,6 +47,84 @@ const carAnalysis = {
 };
 
 describe('AnalysisOverlapService', () => {
+  it('stores a public view without the features hidden by a laudo', async () => {
+    const prisma: any = makePrisma({
+      analysis: {
+        ...carAnalysis,
+        publicRedactionEnabled: true,
+        analysisDocs: [],
+      },
+      results: [
+        {
+          id: 'r-sicar',
+          isSicar: true,
+          categoryCode: 'SICAR',
+          datasetCode: 'CAR_PA',
+          featureId: 1n,
+          geomId: 100n,
+        },
+        {
+          id: 'r-hidden',
+          isSicar: false,
+          categoryCode: 'PRODES',
+          datasetCode: 'PRODES_2020',
+          featureId: 2n,
+          geomId: 200n,
+        },
+        {
+          id: 'r-shown',
+          isSicar: false,
+          categoryCode: 'PRODES',
+          datasetCode: 'PRODES_2020',
+          featureId: 3n,
+          geomId: 300n,
+        },
+      ],
+      overlapRows: [
+        { kind: 'subject', key: null, area_m2: 1000 },
+        { kind: 'item', key: 'PRODES_2020', area_m2: 300 },
+        { kind: 'item', key: 'public:PRODES_2020', area_m2: 100 },
+      ],
+    });
+    prisma.analysisAttachmentEffective = {
+      count: jest.fn().mockResolvedValue(1),
+    };
+    const baseQueryRaw = prisma.$queryRaw.getMockImplementation();
+    prisma.$queryRaw.mockImplementation((query: any) =>
+      sqlText(query).includes('captured_hides_in_public')
+        ? Promise.resolve([
+            {
+              kind: 'result',
+              result_id: 'r-hidden',
+              dataset_code: 'PRODES_2020',
+              feature_id: '2',
+            },
+          ])
+        : baseQueryRaw(query),
+    );
+    const service = new AnalysisOverlapService(prisma, makeVectorMap() as any);
+
+    await expect(service.computeAndStore('analysis-1')).resolves.toBe(true);
+
+    const overlapQuery = prisma.$queryRaw.mock.calls
+      .map(([query]: any) => query)
+      .find((query: any) => sqlText(query).includes('unnest'));
+    const [itemKeys, geomIds] = overlapQuery.values.slice(-2);
+    const publicPairs = itemKeys
+      .map((key: string, index: number) => [key, geomIds[index]])
+      .filter(([key]: [string]) => key.startsWith('public:'));
+    expect(publicPairs).toEqual([['public:PRODES_2020', '300']]);
+
+    const summary = prisma.analysis.update.mock.calls[0][0].data.overlapSummary;
+    expect(summary.items).toEqual({
+      PRODES_2020: { overlapAreaM2: 300, overlapPct: 30 },
+    });
+    expect(summary.publicView).toEqual({
+      items: { PRODES_2020: { overlapAreaM2: 100, overlapPct: 10 } },
+      legend: { PRODES_2020: { overlapAreaM2: 100, overlapPct: 10 } },
+    });
+  });
+
   it('stores per-item union overlap keyed like datasetGroups items', async () => {
     const prisma = makePrisma({
       analysis: carAnalysis,
@@ -305,6 +383,7 @@ describe('AnalysisOverlapService', () => {
           subjectAreaM2: 0,
           items: {},
           legend: {},
+          publicView: { items: {}, legend: {} },
         },
       },
     });
@@ -338,6 +417,7 @@ describe('AnalysisOverlapService', () => {
           subjectAreaM2: 0,
           items: {},
           legend: {},
+          publicView: { items: {}, legend: {} },
         },
       },
     });

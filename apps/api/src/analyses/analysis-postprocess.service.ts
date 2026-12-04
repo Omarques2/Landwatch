@@ -270,6 +270,8 @@ export class AnalysisPostprocessService
       return;
     }
     await this.cache.invalidate(job.analysis_id);
+    // Hiding attachments (Laudo técnico) change the public overlap view.
+    await this.enqueueOverlapMetrics(job.analysis_id);
     await this.enqueue({
       jobType: AnalysisPostprocessJobType.ANALYSIS_CACHE_BUILD,
       analysisId: job.analysis_id,

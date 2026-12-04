@@ -29,6 +29,7 @@ import type {
   AnalysisPdfResult,
   AnalysisPdfUserContext,
 } from './analysis-pdf.types';
+import { SHOW_PUBLIC_HIDING_ATTACHMENTS } from '../../attachments/attachments.constants';
 import {
   buildPdfFilename,
   buildPrintChipRows,
@@ -178,9 +179,13 @@ export class AnalysisPdfService {
     context: AnalysisPdfRequestContext,
   ): Promise<AnalysisPdfResult> {
     const startedAt = Date.now();
-    const cached = await this.getCache(id);
+    // Every PDF is a public output: laudo-covered features are left out. The
+    // cache only holds the internal view, so redacted analyses skip it.
+    const redacted = await this.detail.hasPublicRedaction(id);
+    const audience = redacted ? 'public' : 'internal';
+    const cached = redacted ? null : await this.getCache(id);
     let detail = (
-      cached?.detail ? cached.detail : await this.detail.getById(id)
+      cached?.detail ? cached.detail : await this.detail.getById(id, audience)
     ) as AnalysisDetail;
     if (detail.status !== 'completed') {
       throw new ConflictException({
@@ -195,7 +200,7 @@ export class AnalysisPdfService {
       const stored = await this.overlap.computeAndStore(id);
       if (stored) {
         await this.cache.invalidate(id);
-        detail = (await this.detail.getById(id)) as AnalysisDetail;
+        detail = (await this.detail.getById(id, audience)) as AnalysisDetail;
       }
       if (!stored || detail.overlapStatus !== 'ready') {
         throw new ConflictException({
@@ -208,7 +213,7 @@ export class AnalysisPdfService {
     const [geojson, attachments] = await Promise.all([
       cached?.geojson && Math.abs(cached.geojson.tolerance - 0.0001) < 1e-9
         ? Promise.resolve(cached.geojson.collection)
-        : this.detail.getGeoJsonById(id, 0.0001),
+        : this.detail.getGeoJsonById(id, 0.0001, audience),
       this.listAttachments(id, context),
     ]);
     const hasAttachments = attachments.length > 0;
@@ -307,6 +312,17 @@ export class AnalysisPdfService {
   }
 
   private async listAttachments(
+    analysisId: string,
+    context: AnalysisPdfRequestContext,
+  ): Promise<unknown[]> {
+    const rows = await this.listContextAttachments(analysisId, context);
+    if (SHOW_PUBLIC_HIDING_ATTACHMENTS) return rows;
+    return rows.filter(
+      (row) => !(row as { hidesInPublic?: boolean } | null)?.hidesInPublic,
+    );
+  }
+
+  private async listContextAttachments(
     analysisId: string,
     context: AnalysisPdfRequestContext,
   ): Promise<unknown[]> {
@@ -1227,7 +1243,7 @@ export class AnalysisPdfService {
       );
       return;
     }
-    if (kind === 'justified') {
+    if (kind === 'justified' || kind === 'laudo') {
       this.drawFileIcon(
         state,
         x + size * 0.27,
@@ -1249,7 +1265,7 @@ export class AnalysisPdfService {
   private statusTone(kind: AnalysisDatasetStatusKind) {
     if (kind === 'hit') return '#dc2626';
     if (kind === 'partial') return '#d97706';
-    if (kind === 'justified') return '#2563eb';
+    if (kind === 'justified' || kind === 'laudo') return '#2563eb';
     return '#059669';
   }
 

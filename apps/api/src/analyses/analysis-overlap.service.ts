@@ -13,6 +13,7 @@ import {
   isUcsDataset,
   LDI_ITEM_KEY,
 } from './analysis-dataset-keys';
+import { fetchPublicRedaction } from './analysis-public-redaction';
 
 type OverlapValue = { overlapAreaM2: number; overlapPct: number };
 
@@ -25,9 +26,16 @@ export type AnalysisOverlapSummary = {
   items: Record<string, OverlapValue>;
   // Keyed like map legend entries (vector map legend codes and dataset codes).
   legend: Record<string, OverlapValue>;
+  // Same maps without the features hidden from public outputs (Laudo
+  // técnico). Present only when the analysis hides something.
+  publicView?: {
+    items: Record<string, OverlapValue>;
+    legend: Record<string, OverlapValue>;
+  };
 };
 
 const LEGEND_KEY_PREFIX = 'legend:';
+const PUBLIC_KEY_PREFIX = 'public:';
 
 type OverlapRow = {
   kind: 'subject' | 'feature' | 'item';
@@ -43,6 +51,7 @@ type AttrRow = {
 };
 
 type TargetRow = {
+  id: string;
   isSicar: boolean;
   categoryCode: string;
   datasetCode: string;
@@ -114,6 +123,7 @@ export class AnalysisOverlapService {
     const results = await this.prisma.analysisResult.findMany({
       where: { analysisId },
       select: {
+        id: true,
         isSicar: true,
         categoryCode: true,
         datasetCode: true,
@@ -138,9 +148,23 @@ export class AnalysisOverlapService {
         AnalysisKind.STANDARD,
       ),
     ]);
+    const redaction = await fetchPublicRedaction(
+      this.prisma,
+      schema,
+      analysisId,
+    );
+    const publicTargets = redaction
+      ? targets.filter((row) => !redaction.resultIds.has(row.id))
+      : null;
     const itemPairs = [
       ...this.buildItemPairs(targets, attrs),
       ...this.buildLegendPairs(targets, legendItems),
+      ...(publicTargets
+        ? [
+            ...this.buildItemPairs(publicTargets, attrs),
+            ...this.buildLegendPairs(publicTargets, legendItems),
+          ].map((pair) => ({ ...pair, key: PUBLIC_KEY_PREFIX + pair.key }))
+        : []),
     ];
     const geomIds = Array.from(
       new Set(targets.map((row) => row.geomId.toString())),
@@ -191,28 +215,40 @@ export class AnalysisOverlapService {
       subjectAreaM2 > 0 ? (areaM2 / subjectAreaM2) * 100 : 0;
 
     const featureRows = rows.filter((row) => row.kind === 'feature' && row.key);
-    const items: AnalysisOverlapSummary['items'] = {};
-    const legend: AnalysisOverlapSummary['legend'] = {};
+    const full = {
+      items: {},
+      legend: {},
+    } as Required<AnalysisOverlapSummary>['publicView'];
+    const publicView = { items: {}, legend: {} } as typeof full;
     for (const row of rows) {
       if (row.kind !== 'item' || !row.key) continue;
       const overlapAreaM2 = Number(row.area_m2 ?? 0);
       const value = { overlapAreaM2, overlapPct: toPct(overlapAreaM2) };
-      if (row.key.startsWith(LEGEND_KEY_PREFIX)) {
-        legend[row.key.slice(LEGEND_KEY_PREFIX.length)] = value;
+      const isPublic = row.key.startsWith(PUBLIC_KEY_PREFIX);
+      const target = isPublic ? publicView : full;
+      const key = isPublic ? row.key.slice(PUBLIC_KEY_PREFIX.length) : row.key;
+      if (key.startsWith(LEGEND_KEY_PREFIX)) {
+        target.legend[key.slice(LEGEND_KEY_PREFIX.length)] = value;
       } else {
-        items[row.key] = value;
+        target.items[key] = value;
       }
     }
     // Dataset legend entries share the dataset code with their item.
-    for (const row of targets) {
-      const value = items[row.datasetCode];
-      if (value) legend[row.datasetCode] = value;
-    }
+    const linkDatasetLegend = (view: typeof full, viewTargets: TargetRow[]) => {
+      for (const row of viewTargets) {
+        const value = view.items[row.datasetCode];
+        if (value) view.legend[row.datasetCode] = value;
+      }
+    };
+    linkDatasetLegend(full, targets);
+    if (publicTargets) linkDatasetLegend(publicView, publicTargets);
+    const { items } = full;
     const summary: AnalysisOverlapSummary = {
       version: ANALYSIS_OVERLAP_SUMMARY_VERSION,
       subjectAreaM2,
       items,
-      legend,
+      legend: full.legend,
+      ...(publicTargets ? { publicView } : {}),
     };
 
     await this.prisma.$transaction(async (tx) => {
@@ -260,6 +296,7 @@ export class AnalysisOverlapService {
       subjectAreaM2: 0,
       items: {},
       legend: {},
+      publicView: { items: {}, legend: {} },
     };
     await this.prisma.analysis.update({
       where: { id: analysisId },

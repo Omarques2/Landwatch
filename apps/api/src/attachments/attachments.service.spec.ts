@@ -904,6 +904,61 @@ describe('AttachmentsService', () => {
     );
   });
 
+  it('makes hides-in-public (Laudo técnico) categories approved justifications', async () => {
+    const prisma = makePrismaMock();
+    const service = new AttachmentsService(
+      prisma as any,
+      makeActorContextMock() as any,
+    );
+    prisma.attachmentCategory.create.mockResolvedValue({ id: 'cat-laudo' });
+
+    await service.createCategory(
+      {
+        userId: 'user-1',
+        orgId: null,
+        isPlatformAdmin: true,
+        subject: 'sub-1',
+      } as any,
+      {
+        code: 'laudo_tecnico',
+        name: 'Laudo técnico',
+        hidesInPublic: true,
+        isJustification: false,
+        requiresApproval: false,
+      },
+    );
+
+    expect(prisma.attachmentCategory.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          code: 'LAUDO_TECNICO',
+          hidesInPublic: true,
+          isJustification: true,
+          requiresApproval: true,
+          isPublicDefault: true,
+        }),
+      }),
+    );
+  });
+
+  it('keeps laudo attachments out of public listings', async () => {
+    const prisma = makePrismaMock();
+    prisma.analysis.findUnique.mockResolvedValue({ id: 'analysis-1' });
+    prisma.analysisAttachmentEffective.findMany.mockResolvedValue([]);
+    const service = new AttachmentsService(
+      prisma as any,
+      makeActorContextMock() as any,
+    );
+
+    await service.listPublicAnalysisAttachments('analysis-1', null);
+
+    expect(prisma.analysisAttachmentEffective.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ capturedHidesInPublic: false }),
+      }),
+    );
+  });
+
   it('lists public analysis attachments without a public token', async () => {
     const prisma = makePrismaMock();
     prisma.analysis.findUnique.mockResolvedValue({
@@ -1775,6 +1830,72 @@ describe('AttachmentsService', () => {
     expect(sqlArg?.sql ?? '').toContain(
       'a.revoked_at IS NULL OR a.revoked_at >',
     );
+  });
+
+  it('captures laudo flags and CPF/CNPJ candidates only for redaction-enabled analyses', async () => {
+    const prisma = makePrismaMock();
+    prisma.__tx.$queryRaw.mockResolvedValue([
+      {
+        attachment_id: 'att-laudo',
+        attachment_target_id: 'target-laudo',
+        dataset_code: 'EMBARGOS_IBAMA',
+        feature_id: '7',
+        feature_key: null,
+        natural_id: null,
+        car_key: null,
+        captured_scope: 'PLATFORM_FEATURE',
+        captured_applies_org_id: null,
+        captured_visibility: 'PUBLIC',
+        captured_target_status: 'APPROVED',
+        captured_valid_from: new Date('2026-01-01T00:00:00.000Z'),
+        captured_valid_to: null,
+        captured_is_justification: true,
+        captured_hides_in_public: true,
+      },
+    ]);
+    const service = new AttachmentsService(
+      prisma as any,
+      makeActorContextMock() as any,
+    );
+    const input = {
+      analysisId: 'analysis-1',
+      carKey: 'CAR-1',
+      orgId: 'org-1',
+      analysisDate: '2026-11-26',
+      cutoffAt: new Date('2026-11-26T10:00:00.000Z'),
+      capturedAt: new Date('2026-11-26T10:00:00.000Z'),
+      docs: ['52998224725'],
+    };
+
+    await service.captureEffectiveSnapshotForAnalysisTx(prisma.__tx as any, {
+      ...input,
+      publicRedactionEnabled: true,
+    });
+    await service.captureEffectiveSnapshotForAnalysisTx(prisma.__tx as any, {
+      ...input,
+      publicRedactionEnabled: false,
+    });
+
+    expect(
+      prisma.__tx.analysisAttachmentEffective.createMany,
+    ).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          attachmentId: 'att-laudo',
+          capturedHidesInPublic: true,
+        }),
+      ],
+    });
+    const [enabled, disabled] = prisma.__tx.$queryRaw.mock.calls.map(
+      ([query]: any) => query,
+    );
+    expect(enabled.sql).toContain('lw_doc_index');
+    expect(enabled.sql).toContain('AS captured_hides_in_public');
+    expect(enabled.values).toEqual(
+      expect.arrayContaining([['52998224725'], true]),
+    );
+    expect(disabled.values).toEqual(expect.arrayContaining([[], false]));
+    expect(disabled.values).not.toContainEqual(['52998224725']);
   });
 
   it('casts justification intersection candidate feature_id to bigint', async () => {

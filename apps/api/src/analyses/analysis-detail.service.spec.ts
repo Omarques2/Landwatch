@@ -8,6 +8,7 @@ function makePrismaMock() {
     },
     analysisAttachmentEffective: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
     },
     $queryRaw: jest.fn(),
   };
@@ -1087,6 +1088,147 @@ describe('AnalysisDetailService', () => {
     expect(detail.municipio).toBeNull();
     expect(detail.uf).toBeNull();
     expect(detail.sicarStatus).toBeNull();
+  });
+
+  describe('public audience (Laudo técnico)', () => {
+    const resultRow = (id: string, datasetCode: string, featureId: bigint) => ({
+      id,
+      categoryCode: 'PRODES',
+      datasetCode,
+      featureId,
+      geomId: featureId,
+      isSicar: false,
+      snapshotDate: null,
+      sicarAreaM2: null,
+      featureAreaM2: '10',
+      overlapAreaM2: '5',
+      overlapPctOfSicar: '1',
+    });
+
+    function setup() {
+      const prisma = makePrismaMock();
+      const analysis = {
+        id: 'analysis-laudo-1',
+        carKey: null,
+        subjectType: 'RADIUS',
+        radiusCenterLat: -15.7,
+        radiusCenterLng: -47.9,
+        radiusM: 5000,
+        analysisDate: new Date('2026-01-31'),
+        analysisKind: AnalysisKind.STANDARD,
+        analysisDocs: [],
+        status: 'completed',
+        farm: null,
+        intersectionCount: 2,
+        hasIntersections: true,
+        publicRedactionEnabled: true,
+        overlapSummary: {
+          version: 2,
+          subjectAreaM2: 10,
+          items: { PRODES_HIDDEN: { overlapAreaM2: 5, overlapPct: 50 } },
+          legend: { PRODES_HIDDEN: { overlapAreaM2: 5, overlapPct: 50 } },
+          publicView: {
+            items: { PRODES_SHOWN: { overlapAreaM2: 2, overlapPct: 20 } },
+            legend: { PRODES_SHOWN: { overlapAreaM2: 2, overlapPct: 20 } },
+          },
+        },
+        results: [
+          resultRow('result-hidden', 'PRODES_HIDDEN', 1n),
+          resultRow('result-shown', 'PRODES_SHOWN', 2n),
+        ],
+      };
+      prisma.analysis.findUnique.mockResolvedValue(analysis);
+      prisma.analysisAttachmentEffective.count.mockResolvedValue(1);
+      prisma.$queryRaw.mockResolvedValue([
+        {
+          kind: 'result',
+          result_id: 'result-hidden',
+          dataset_code: 'PRODES_HIDDEN',
+          feature_id: '1',
+        },
+      ]);
+      const service = new AnalysisDetailService(
+        prisma as any,
+        { buildDocInfo: jest.fn() } as any,
+        () => now,
+      );
+      jest.spyOn(service as any, 'fetchDatasets').mockResolvedValue([
+        {
+          dataset_code: 'PRODES_HIDDEN',
+          category_code: 'PRODES',
+          description: null,
+          is_spatial: true,
+        },
+        {
+          dataset_code: 'PRODES_SHOWN',
+          category_code: 'PRODES',
+          description: null,
+          is_spatial: true,
+        },
+      ]);
+      const coverageSpy = jest
+        .spyOn(service as any, 'fetchJustificationCoverage')
+        .mockResolvedValue(new Map());
+      jest.spyOn(service as any, 'fetchIndigenaPhases').mockResolvedValue([]);
+      jest.spyOn(service as any, 'fetchUcsCategories').mockResolvedValue([]);
+      jest
+        .spyOn(service as any, 'fetchIndigenaPhaseHits')
+        .mockResolvedValue(new Set());
+      jest
+        .spyOn(service as any, 'fetchUcsCategoryHits')
+        .mockResolvedValue(new Set());
+      return { service, coverageSpy };
+    }
+
+    const findItem = (detail: any, code: string) =>
+      detail.datasetGroups
+        .flatMap((group: any) => group.items)
+        .find((item: any) => item.datasetCode === code);
+
+    it('hides laudo-covered features from the public detail', async () => {
+      const { service, coverageSpy } = setup();
+
+      const detail: any = await service.getById('analysis-laudo-1', 'public');
+
+      expect(detail.results.map((row: any) => row.id)).toEqual([
+        'result-shown',
+      ]);
+      expect(detail.intersectionCount).toBe(1);
+      expect(detail.hasIntersections).toBe(true);
+      expect(findItem(detail, 'PRODES_HIDDEN').hit).toBe(false);
+      expect(findItem(detail, 'PRODES_SHOWN').hit).toBe(true);
+      expect(detail.legendOverlap).toEqual({ PRODES_SHOWN: 20 });
+      expect(coverageSpy.mock.calls[0][3]?.resultIds).toEqual(
+        new Set(['result-hidden']),
+      );
+    });
+
+    it('keeps every feature in the internal detail', async () => {
+      const { service, coverageSpy } = setup();
+
+      const detail: any = await service.getById('analysis-laudo-1');
+
+      expect(detail.results.map((row: any) => row.id)).toEqual([
+        'result-hidden',
+        'result-shown',
+      ]);
+      expect(detail.intersectionCount).toBe(2);
+      expect(findItem(detail, 'PRODES_HIDDEN').hit).toBe(true);
+      expect(detail.legendOverlap).toEqual({ PRODES_HIDDEN: 50 });
+      expect(coverageSpy.mock.calls[0][3]).toBeNull();
+    });
+
+    it('reports the public overlap as pending until its public view exists', async () => {
+      const { service } = setup();
+      const { overlapSummary } = await (
+        service as any
+      ).prisma.analysis.findUnique();
+      delete overlapSummary.publicView;
+
+      const detail: any = await service.getById('analysis-laudo-1', 'public');
+
+      expect(detail.overlapStatus).toBe('pending');
+    });
   });
 
   it('applies stored overlap percentages to hit items only', () => {

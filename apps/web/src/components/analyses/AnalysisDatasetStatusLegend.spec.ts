@@ -26,7 +26,7 @@ describe("AnalysisDatasetStatusLegend", () => {
 
     expect(labels).toEqual([
       "Sem interseção",
-      "Laudo Técnico",
+      "Justificativa técnica",
       "Parcialmente justificada",
       "Com interseção",
     ]);
@@ -61,8 +61,30 @@ describe("AnalysisDatasetStatusLegend", () => {
 
     expect(labels).toEqual([
       "Sem interseção",
-      "Laudo Técnico",
+      "Justificativa técnica",
     ]);
+  });
+});
+
+describe("AnalysisDatasetStatusLegend laudo", () => {
+  it("shows Laudo Técnico only when every hit is covered by a laudo", () => {
+    const wrapper = mount(AnalysisDatasetStatusLegend, {
+      props: {
+        groups: [
+          {
+            items: [
+              { hit: true, justificationStatus: "full", totalHits: 1, justifiedHits: 1, laudoHits: 1 },
+              { hit: true, justificationStatus: "full", totalHits: 2, justifiedHits: 2, laudoHits: 1 },
+            ],
+          },
+        ],
+      },
+    });
+
+    const labels = wrapper.findAll("span.inline-flex.items-center.gap-1\\.5.whitespace-nowrap > span:last-child")
+      .map((item) => item.text().trim());
+
+    expect(labels).toEqual(["Laudo Técnico", "Justificativa técnica"]);
   });
 });
 

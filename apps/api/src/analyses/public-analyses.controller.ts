@@ -20,7 +20,7 @@ export class PublicAnalysesController {
 
   @Get(':id')
   async get(@Param('id') id: string) {
-    return this.analyses.getById(id);
+    return this.analyses.getPublicById(id);
   }
 
   @Get(':id/map')
@@ -29,7 +29,7 @@ export class PublicAnalysesController {
     @Query('tolerance') tolerance?: string,
   ) {
     const parsed = tolerance ? Number(tolerance) : undefined;
-    return this.analyses.getMapById(id, parsed);
+    return this.analyses.getPublicMapById(id, parsed);
   }
 
   @Get(':id/geojson')
@@ -38,7 +38,7 @@ export class PublicAnalysesController {
     @Query('tolerance') tolerance?: string,
   ) {
     const parsed = tolerance ? Number(tolerance) : undefined;
-    return this.analyses.getGeoJsonById(id, parsed);
+    return this.analyses.getPublicGeoJsonById(id, parsed);
   }
 
   @Get(':id/geojson/download')
@@ -48,7 +48,7 @@ export class PublicAnalysesController {
     @Query('tolerance') tolerance?: string,
   ) {
     const parsed = tolerance ? Number(tolerance) : undefined;
-    const collection = await this.analyses.getGeoJsonById(id, parsed);
+    const collection = await this.analyses.getPublicGeoJsonById(id, parsed);
     const buffer = Buffer.from(JSON.stringify(collection));
     const filename = `analysis-${id}.geojson`;
     res.setHeader('Content-Type', 'application/geo+json; charset=utf-8');
@@ -88,7 +88,7 @@ export class PublicAnalysesController {
     const tileBasePath = apiOrigin
       ? `${apiOrigin}/v1/public/analyses/${id}/tiles`
       : `/v1/public/analyses/${id}/tiles`;
-    return this.analyses.getVectorMapById(id, tileBasePath);
+    return this.analyses.getPublicVectorMapById(id, tileBasePath);
   }
 
   @Get(':id/tiles/:z/:x/:y.mvt')
@@ -100,7 +100,7 @@ export class PublicAnalysesController {
     @Req() req: AuthedRequest,
     @Res() res: Response,
   ) {
-    const tile = await this.analyses.getVectorTileById(
+    const tile = await this.analyses.getPublicVectorTileById(
       id,
       Number(z),
       Number(x),

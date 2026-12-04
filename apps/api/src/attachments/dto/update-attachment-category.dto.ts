@@ -22,6 +22,10 @@ export class UpdateAttachmentCategoryDto {
 
   @IsOptional()
   @IsBoolean()
+  hidesInPublic?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   requiresApproval?: boolean;
 
   @IsOptional()

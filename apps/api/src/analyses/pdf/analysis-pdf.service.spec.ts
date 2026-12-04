@@ -102,6 +102,7 @@ function makeService(overrides?: {
 }) {
   const analyses = {
     getById: jest.fn().mockResolvedValue(overrides?.detail ?? completedDetail),
+    hasPublicRedaction: jest.fn().mockResolvedValue(false),
     getGeoJsonById: jest.fn().mockResolvedValue(geojson),
   };
   const cache = {
@@ -164,7 +165,11 @@ describe('AnalysisPdfService', () => {
     expect(result.buffer.length).toBeLessThan(500_000);
     const parsed = await PDFDocument.load(result.buffer);
     expect(parsed.getPageCount()).toBeGreaterThanOrEqual(2);
-    expect(analyses.getGeoJsonById).toHaveBeenCalledWith('analysis-1', 0.0001);
+    expect(analyses.getGeoJsonById).toHaveBeenCalledWith(
+      'analysis-1',
+      0.0001,
+      'internal',
+    );
     expect(map.renderMap).toHaveBeenCalledWith(
       expect.objectContaining({ widthPx: 1440, heightPx: 960 }),
     );
@@ -290,6 +295,7 @@ describe('AnalysisPdfService', () => {
   it('uses public attachments when generating a public PDF', async () => {
     const analyses = {
       getById: jest.fn().mockResolvedValue(completedDetail),
+      hasPublicRedaction: jest.fn().mockResolvedValue(false),
       getGeoJsonById: jest.fn().mockResolvedValue(geojson),
     };
     const cache = {
@@ -635,6 +641,50 @@ describe('AnalysisPdfService', () => {
     expect(result.buffer.toString('latin1')).toContain(
       '/v1/public/analyses/analysis-1/attachments/zip',
     );
+  });
+
+  it('renders the public view and skips the cache when the analysis hides laudo features', async () => {
+    const { service, analyses, cache } = makeService({
+      cachePayload: {
+        cacheVersion: 999,
+        detail: completedDetail,
+      },
+    });
+    analyses.hasPublicRedaction.mockResolvedValue(true);
+
+    await service.generateForUser('analysis-1', {
+      userSubject: 'user-sub',
+      orgHeader: 'org-1',
+    });
+
+    expect(cache.get).not.toHaveBeenCalled();
+    expect(analyses.getById).toHaveBeenCalledWith('analysis-1', 'public');
+    expect(analyses.getGeoJsonById).toHaveBeenCalledWith(
+      'analysis-1',
+      0.0001,
+      'public',
+    );
+  });
+
+  it('leaves laudo attachments out of the PDF', async () => {
+    const { service } = makeService({
+      attachments: [
+        {
+          id: 'laudo-1',
+          hidesInPublic: true,
+          target: { datasetCode: 'PRODES_AMAZONIA', featureId: '10' },
+        },
+      ],
+    });
+
+    const result = await service.generateForUser('analysis-1', {
+      userSubject: 'user-sub',
+      orgHeader: 'org-1',
+      apiBaseUrl: 'https://api.landwatch.example.test',
+    });
+
+    expect(result.hasAttachments).toBe(false);
+    expect(result.buffer.toString('latin1')).not.toContain('/attachments/zip');
   });
 
   it('wraps long intersection labels into a taller two-line chip', async () => {

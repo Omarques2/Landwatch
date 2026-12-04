@@ -9,7 +9,15 @@ import { AnalysisKind, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NOW_PROVIDER } from './analysis-runner.service';
 import { DocInfoService } from './doc-info.service';
-import { sanitizeDoc } from '../common/validators/cpf-cnpj';
+import { normalizeDocList, sanitizeDoc } from '../common/validators/cpf-cnpj';
+import {
+  type AnalysisAudience,
+  type AnalysisPublicRedaction,
+  docFeatureKey,
+  fetchPublicRedaction,
+  hasPublicRedaction,
+  hiddenResultsFilterSql,
+} from './analysis-public-redaction';
 import {
   buildIndigenaItemKey,
   buildUcsItemKey,
@@ -34,6 +42,7 @@ type DocRow = {
   dataset_code: string;
   category_code: string;
   doc_normalized: string;
+  feature_id?: string | null;
 };
 
 type BaseDocInfo = Awaited<ReturnType<DocInfoService['buildDocInfo']>>;
@@ -55,6 +64,7 @@ type DatasetItem = {
   justificationStatus?: 'none' | 'partial' | 'full';
   totalHits?: number;
   justifiedHits?: number;
+  laudoHits?: number;
   overlapAreaM2?: number;
   overlapPct?: number;
 };
@@ -67,6 +77,7 @@ type DatasetGroup = {
 type JustificationCoverage = {
   totalHits: number;
   justifiedHits: number;
+  laudoHits: number;
   justificationStatus: 'none' | 'partial' | 'full';
 };
 
@@ -193,7 +204,11 @@ export class AnalysisDetailService {
     return analysisDate === today;
   }
 
-  async getById(id: string) {
+  hasPublicRedaction(id: string) {
+    return hasPublicRedaction(this.prisma, id);
+  }
+
+  async getById(id: string, audience: AnalysisAudience = 'internal') {
     const analysis = await this.prisma.analysis.findUnique({
       where: { id },
       include: {
@@ -238,8 +253,15 @@ export class AnalysisDetailService {
       if (category !== 'SICAR') return false;
       return row.featureAreaM2 == null && row.overlapAreaM2 == null;
     };
-    const filteredResults = results.filter((row) =>
-      this.shouldIncludeDetailResult(row, analysisKind, isBaseSicarResult),
+    // Public views drop laudo-covered features entirely (DETER has none).
+    const redaction =
+      audience === 'public' && analysisKind !== AnalysisKind.DETER
+        ? await fetchPublicRedaction(this.prisma, this.getSchema(), id)
+        : null;
+    const filteredResults = results.filter(
+      (row) =>
+        !redaction?.resultIds.has(row.id) &&
+        this.shouldIncludeDetailResult(row, analysisKind, isBaseSicarResult),
     );
     const analysisDate = analysis.analysisDate
       ? analysis.analysisDate.toISOString().slice(0, 10)
@@ -279,7 +301,12 @@ export class AnalysisDetailService {
             analysisDate,
           ),
       this.fetchDatasets(schema),
-      this.fetchJustificationCoverage(schema, analysis.id, analysisDate),
+      this.fetchJustificationCoverage(
+        schema,
+        analysis.id,
+        analysisDate,
+        redaction,
+      ),
       analysisDocs.length
         ? this.fetchDocMatches(schema, analysisDocs, analysisDate)
         : Promise.resolve([]),
@@ -348,8 +375,17 @@ export class AnalysisDetailService {
         })
         .map((row) => row.datasetCode),
     );
-    const docHits = new Set(docMatches.map((row) => row.dataset_code));
-    const docFlagsByDoc = this.buildDocFlags(docMatches);
+    const visibleDocMatches = redaction?.docFeatureKeys.size
+      ? docMatches.filter(
+          (row) =>
+            !row.feature_id ||
+            !redaction.docFeatureKeys.has(
+              docFeatureKey(row.dataset_code, row.feature_id),
+            ),
+        )
+      : docMatches;
+    const docHits = new Set(visibleDocMatches.map((row) => row.dataset_code));
+    const docFlagsByDoc = this.buildDocFlags(visibleDocMatches);
     const targets = filteredResults.map((row) => ({
       categoryCode: row.categoryCode,
       datasetCode: row.datasetCode,
@@ -396,13 +432,23 @@ export class AnalysisDetailService {
       datasetGroups,
       justificationCoverage,
     );
-    const overlapSummary = this.readOverlapSummary(rawOverlapSummary);
+    const overlapSummary = this.readOverlapSummary(
+      rawOverlapSummary,
+      Boolean(redaction),
+    );
+    const publicCounts = redaction
+      ? this.buildPublicIntersectionCounts(
+          analysis.intersectionCount,
+          redaction,
+        )
+      : {};
     const docInfos = analysisDocs.length
       ? await this.buildDocInfos(analysisDocs, docFlagsByDoc)
       : [];
 
     return {
       ...rest,
+      ...publicCounts,
       pdfPath: undefined,
       farmName: farm?.name ?? null,
       orgName: org?.name ?? null,
@@ -636,7 +682,11 @@ export class AnalysisDetailService {
     return trimmed.length > 0 ? trimmed : null;
   }
 
-  async getMapById(id: string, tolerance?: number): Promise<AnalysisMapRow[]> {
+  async getMapById(
+    id: string,
+    tolerance?: number,
+    audience: AnalysisAudience = 'internal',
+  ): Promise<AnalysisMapRow[]> {
     const analysis = await this.prisma.analysis.findUnique({
       where: { id },
       select: {
@@ -666,6 +716,11 @@ export class AnalysisDetailService {
         : 0.0001;
     const analysisKind = analysis.analysisKind ?? AnalysisKind.STANDARD;
     const whereByKind = this.buildResultWhereByKind(analysisKind);
+    const hiddenFilter = hiddenResultsFilterSql(
+      audience === 'public'
+        ? await fetchPublicRedaction(this.prisma, schema, id)
+        : null,
+    );
     const attrDateFilter = analysisDate
       ? Prisma.sql`AND h_attr.valid_from <= ${analysisDate}::date
           AND (h_attr.valid_to IS NULL OR h_attr.valid_to > ${analysisDate}::date)`
@@ -727,6 +782,7 @@ export class AnalysisDetailService {
       WHERE r.analysis_id = ${id}
         AND r.geom_id IS NOT NULL
         ${whereByKind}
+        ${hiddenFilter}
     `;
 
     type MapRow = {
@@ -815,6 +871,7 @@ export class AnalysisDetailService {
         WHERE r.analysis_id = ${id}
           AND r.feature_id IS NOT NULL
           ${whereByKind}
+          ${hiddenFilter}
           ${dateFilter}
       `;
       try {
@@ -857,6 +914,7 @@ export class AnalysisDetailService {
   async getGeoJsonById(
     id: string,
     tolerance?: number,
+    audience: AnalysisAudience = 'internal',
   ): Promise<AnalysisGeoJsonCollection> {
     const startedAt = Date.now();
     const analysis = await this.prisma.analysis.findUnique({
@@ -922,6 +980,11 @@ export class AnalysisDetailService {
         : 0.0001;
     const analysisKind = analysis.analysisKind ?? AnalysisKind.STANDARD;
     const whereByKind = this.buildResultWhereByKind(analysisKind);
+    const hiddenFilter = hiddenResultsFilterSql(
+      audience === 'public'
+        ? await fetchPublicRedaction(this.prisma, schema, id)
+        : null,
+    );
     const subjectGeometry =
       analysis.subjectType === 'GEOMETRY'
         ? await this.fetchSubjectGeometry(analysis.id)
@@ -1023,6 +1086,7 @@ export class AnalysisDetailService {
       WHERE r.analysis_id = ${id}
         AND r.geom_id IS NOT NULL
         ${whereByKind}
+        ${hiddenFilter}
     `;
 
     let rows: GeoJsonRow[] = [];
@@ -1116,6 +1180,7 @@ export class AnalysisDetailService {
         WHERE r.analysis_id = ${id}
           AND r.feature_id IS NOT NULL
           ${whereByKind}
+          ${hiddenFilter}
       `;
       try {
         const rawFallback =
@@ -1334,6 +1399,7 @@ export class AnalysisDetailService {
 
   private readOverlapSummary(
     value: Prisma.JsonValue | null | undefined,
+    redacted = false,
   ): AnalysisOverlapSummary | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return null;
@@ -1343,7 +1409,25 @@ export class AnalysisDetailService {
     const isMap = (entry: unknown) =>
       !!entry && typeof entry === 'object' && !Array.isArray(entry);
     if (!isMap(record.items) || !isMap(record.legend)) return null;
-    return value as unknown as AnalysisOverlapSummary;
+    const summary = value as unknown as AnalysisOverlapSummary;
+    if (!redacted) return summary;
+    // Redacted views need percentages without the hidden features; a summary
+    // computed without them reads as pending so it gets recomputed.
+    const publicView = summary.publicView;
+    if (!publicView || !isMap(publicView.items) || !isMap(publicView.legend)) {
+      return null;
+    }
+    return { ...summary, items: publicView.items, legend: publicView.legend };
+  }
+
+  private buildPublicIntersectionCounts(
+    intersectionCount: number,
+    redaction: AnalysisPublicRedaction,
+  ) {
+    // Hidden rows are always attachment-targetable intersections, which the
+    // runner counted in intersectionCount.
+    const count = Math.max(0, intersectionCount - redaction.resultIds.size);
+    return { intersectionCount: count, hasIntersections: count > 0 };
   }
 
   private buildLegendOverlap(summary: AnalysisOverlapSummary | null) {
@@ -1388,6 +1472,7 @@ export class AnalysisDetailService {
             justificationStatus: 'none' as const,
             totalHits: 0,
             justifiedHits: 0,
+            laudoHits: 0,
           };
         }
         return {
@@ -1396,6 +1481,7 @@ export class AnalysisDetailService {
           justificationStatus: itemCoverage.justificationStatus,
           totalHits: itemCoverage.totalHits,
           justifiedHits: itemCoverage.justifiedHits,
+          laudoHits: itemCoverage.laudoHits,
         };
       }),
     }));
@@ -1405,11 +1491,13 @@ export class AnalysisDetailService {
     schema: string,
     analysisId: string,
     analysisDate: string,
+    redaction: AnalysisPublicRedaction | null = null,
   ) {
     type Row = {
       item_key: string | null;
       total_hits: bigint | number | string;
       justified_hits: bigint | number | string;
+      laudo_hits?: bigint | number | string | null;
     };
 
     const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
@@ -1465,6 +1553,7 @@ export class AnalysisDetailService {
           ON p.pack_id = h.pack_id
         WHERE r.analysis_id = ${analysisId}
           AND r.category_code NOT IN ('SICAR', 'BIOMAS', 'DETER')
+          ${hiddenResultsFilterSql(redaction)}
       )
       SELECT
         item_key,
@@ -1483,7 +1572,22 @@ export class AnalysisDetailService {
                 OR (e.natural_id IS NOT NULL AND e.natural_id = rr.natural_id)
               )
           )
-        ) AS justified_hits
+        ) AS justified_hits,
+        COUNT(*) FILTER (
+          WHERE EXISTS (
+            SELECT 1
+            FROM "app"."analysis_attachment_effective" e
+            WHERE e.analysis_id = ${analysisId}
+              AND e.captured_hides_in_public = TRUE
+              AND e.captured_target_status = 'APPROVED'
+              AND e.dataset_code = rr.dataset_code
+              AND (
+                (e.feature_id IS NOT NULL AND e.feature_id = rr.feature_id)
+                OR (e.feature_key IS NOT NULL AND e.feature_key = rr.feature_key)
+                OR (e.natural_id IS NOT NULL AND e.natural_id = rr.natural_id)
+              )
+          )
+        ) AS laudo_hits
       FROM (
         SELECT
           CASE
@@ -1549,6 +1653,7 @@ export class AnalysisDetailService {
           if (!itemKey) return null;
           const totalHits = toCount(row.total_hits);
           const justifiedHits = toCount(row.justified_hits);
+          const laudoHits = toCount(row.laudo_hits ?? 0);
           const justificationStatus =
             totalHits > 0 && justifiedHits === totalHits
               ? 'full'
@@ -1560,6 +1665,7 @@ export class AnalysisDetailService {
             {
               totalHits,
               justifiedHits,
+              laudoHits,
               justificationStatus,
             } satisfies JustificationCoverage,
           ] as const;
@@ -1871,30 +1977,7 @@ export class AnalysisDetailService {
   private normalizeAnalysisDocs(
     value: Prisma.JsonValue | null | undefined,
   ): string[] {
-    if (!value) return [];
-    const rawList = Array.isArray(value) ? value : [value];
-    const normalized: string[] = [];
-    const seen = new Set<string>();
-
-    for (const item of rawList) {
-      let raw: string | null = null;
-      if (typeof item === 'string') {
-        raw = item;
-      } else if (item && typeof item === 'object') {
-        const record = item as Record<string, unknown>;
-        if (typeof record.docNormalized === 'string') {
-          raw = record.docNormalized;
-        } else if (typeof record.doc_normalized === 'string') {
-          raw = record.doc_normalized;
-        }
-      }
-      const digits = raw ? sanitizeDoc(raw) : null;
-      if (!digits || seen.has(digits)) continue;
-      seen.add(digits);
-      normalized.push(digits);
-    }
-
-    return normalized;
+    return normalizeDocList(value);
   }
 
   private async buildDocInfos(
@@ -1953,7 +2036,8 @@ export class AnalysisDetailService {
       SELECT
         d.code AS dataset_code,
         c.code AS category_code,
-        di.doc_normalized
+        di.doc_normalized,
+        di.feature_id::text AS feature_id
       FROM ${Prisma.raw(`"${schema}"."lw_doc_index"`)} di
       JOIN ${Prisma.raw(`"${schema}"."lw_dataset"`)} d ON d.dataset_id = di.dataset_id
       JOIN ${Prisma.raw(`"${schema}"."lw_category"`)} c ON c.category_id = d.category_id

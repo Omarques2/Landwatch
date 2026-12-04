@@ -4,10 +4,12 @@ export type AnalysisDatasetStatusKind =
   | "ok"
   | "hit"
   | "partial"
-  | "justified";
+  | "justified"
+  | "laudo";
 
 export const ANALYSIS_DATASET_STATUS_KIND_ORDER: AnalysisDatasetStatusKind[] = [
   "ok",
+  "laudo",
   "justified",
   "partial",
   "hit",
@@ -19,15 +21,23 @@ export type AnalysisDatasetStatusSource = {
   justificationStatus?: AnalysisJustificationStatus;
   totalHits?: number;
   justifiedHits?: number;
+  // Hits covered by a Laudo técnico (only reported to internal views).
+  laudoHits?: number;
 };
 
 export function getAnalysisDatasetStatusKind(
   item: AnalysisDatasetStatusSource,
 ): AnalysisDatasetStatusKind {
-  if (item.justificationStatus === "full") return "justified";
+  const justifiedKind = isFullyLaudo(item) ? "laudo" : "justified";
+  if (item.justificationStatus === "full") return justifiedKind;
   if (item.justificationStatus === "partial") return "partial";
-  if (item.hasJustification) return "justified";
+  if (item.hasJustification) return justifiedKind;
   return item.hit ? "hit" : "ok";
+}
+
+function isFullyLaudo(item: AnalysisDatasetStatusSource) {
+  const total = Number(item.totalHits ?? 0);
+  return total > 0 && Number(item.laudoHits ?? 0) === total;
 }
 
 export function getAnalysisDatasetStatusLabel(
@@ -36,7 +46,8 @@ export function getAnalysisDatasetStatusLabel(
   if (kind === "ok") return "Sem interseção";
   if (kind === "partial") return "Parcialmente justificada";
   if (kind === "hit") return "Com interseção";
-  return "Laudo Técnico";
+  if (kind === "laudo") return "Laudo Técnico";
+  return "Justificativa técnica";
 }
 
 export function getAnalysisDatasetCoverageSummary(

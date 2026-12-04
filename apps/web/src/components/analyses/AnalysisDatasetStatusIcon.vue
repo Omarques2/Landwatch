@@ -11,13 +11,14 @@
     <Check v-if="kind === 'ok'" :class="iconClass" />
     <X v-else-if="kind === 'hit'" :class="iconClass" />
     <AlertTriangle v-else-if="kind === 'partial'" :class="iconClass" />
+    <ShieldCheck v-else-if="kind === 'laudo'" :class="iconClass" />
     <FileText v-else :class="iconClass" />
   </component>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { AlertTriangle, Check, FileText, X } from "lucide-vue-next";
+import { AlertTriangle, Check, FileText, ShieldCheck, X } from "lucide-vue-next";
 import {
   getAnalysisDatasetStatusLabel,
   type AnalysisDatasetStatusKind,

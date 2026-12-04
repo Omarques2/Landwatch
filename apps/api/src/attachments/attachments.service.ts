@@ -35,7 +35,11 @@ import { AttachmentTargetDto } from './dto/attachment-target.dto';
 import { UpdateAttachmentDto } from './dto/update-attachment.dto';
 import { AddTargetsDto } from './dto/add-targets.dto';
 import { UpdateTargetDto } from './dto/update-target.dto';
-import { MAX_ATTACHMENT_TARGETS_PER_ATTACHMENT } from './attachments.constants';
+import {
+  MAX_ATTACHMENT_TARGETS_PER_ATTACHMENT,
+  SHOW_PUBLIC_HIDING_ATTACHMENTS,
+} from './attachments.constants';
+import { normalizeDocList } from '../common/validators/cpf-cnpj';
 
 function assertIdentifier(value: string, name: string): string {
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(value)) {
@@ -3298,7 +3302,10 @@ export class AttachmentsService {
       });
     }
 
-    const isJustification = Boolean(dto.isJustification);
+    // Hiding features from public outputs only makes sense for approved
+    // justifications, so it implies isJustification.
+    const hidesInPublic = Boolean(dto.hidesInPublic);
+    const isJustification = hidesInPublic || Boolean(dto.isJustification);
     const requiresApproval = isJustification
       ? true
       : Boolean(dto.requiresApproval);
@@ -3311,6 +3318,7 @@ export class AttachmentsService {
         name: dto.name.trim(),
         description: dto.description?.trim() || null,
         isJustification,
+        hidesInPublic,
         requiresApproval,
         isPublicDefault,
         isActive: dto.isActive ?? true,
@@ -3342,7 +3350,9 @@ export class AttachmentsService {
       });
     }
 
-    const nextIsJustification = dto.isJustification ?? existing.isJustification;
+    const nextHidesInPublic = dto.hidesInPublic ?? existing.hidesInPublic;
+    const nextIsJustification =
+      nextHidesInPublic || (dto.isJustification ?? existing.isJustification);
     const nextRequiresApproval = nextIsJustification
       ? true
       : (dto.requiresApproval ?? existing.requiresApproval);
@@ -3357,6 +3367,7 @@ export class AttachmentsService {
         name: dto.name?.trim(),
         description: dto.description?.trim() || dto.description,
         isJustification: nextIsJustification,
+        hidesInPublic: nextHidesInPublic,
         requiresApproval: nextRequiresApproval,
         isPublicDefault: nextIsPublicDefault,
         isActive: dto.isActive,
@@ -4531,9 +4542,29 @@ export class AttachmentsService {
     orgId: string | null;
     analysisDate: string;
     cutoffAt: Date;
+    publicRedactionEnabled: boolean;
+    docs: string[];
   }) {
     const schema = this.getSchema();
+    // Analyses with public redaction also capture attachments on features
+    // matched only by CPF/CNPJ, so a laudo can hide those hits too. Older
+    // analyses keep the result-only candidates they were captured with.
+    const docs = input.publicRedactionEnabled ? input.docs : [];
     return Prisma.sql`
+      WITH candidates AS (
+        SELECT r.dataset_code, r.feature_id
+        FROM "app"."analysis_result" r
+        WHERE r.analysis_id = ${input.analysisId}::uuid
+        UNION
+        SELECT dd.code AS dataset_code, di.feature_id
+        FROM ${Prisma.raw(`"${schema}"."lw_doc_index"`)} di
+        JOIN ${Prisma.raw(`"${schema}"."lw_dataset"`)} dd
+          ON dd.dataset_id = di.dataset_id
+        WHERE di.doc_normalized = ANY(${docs}::text[])
+          AND di.valid_from <= ${input.analysisDate}::date
+          AND (di.valid_to IS NULL OR di.valid_to > ${input.analysisDate}::date)
+          AND (di.date_closed IS NULL OR di.date_closed > ${input.analysisDate}::date)
+      )
       SELECT DISTINCT ON (t.id)
         a.id AS attachment_id,
         t.id AS attachment_target_id,
@@ -4559,8 +4590,9 @@ export class AttachmentsService {
         t.status AS captured_target_status,
         t.valid_from AS captured_valid_from,
         t.valid_to AS captured_valid_to,
-        c.is_justification AS captured_is_justification
-      FROM "app"."analysis_result" r
+        c.is_justification AS captured_is_justification,
+        (c.hides_in_public AND ${input.publicRedactionEnabled}) AS captured_hides_in_public
+      FROM candidates r
       JOIN ${Prisma.raw(`"${schema}"."lw_dataset"`)} d
         ON d.code = r.dataset_code
       LEFT JOIN ${Prisma.raw(`"${schema}"."lw_feature"`)} f
@@ -4603,8 +4635,7 @@ export class AttachmentsService {
        AND (a.revoked_at IS NULL OR a.revoked_at > ${input.cutoffAt})
       JOIN "app"."attachment_category" c
         ON c.id = a.category_id
-      WHERE r.analysis_id = ${input.analysisId}::uuid
-        AND (
+      WHERE (
           t.scope = 'PLATFORM_FEATURE'
           OR (t.scope = 'PLATFORM_CAR' AND t.car_key = ${input.carKey})
           OR (t.scope = 'ORG_FEATURE' AND t.applies_org_id = ${input.orgId}::uuid)
@@ -4627,6 +4658,8 @@ export class AttachmentsService {
       analysisDate: string;
       cutoffAt: Date;
       capturedAt: Date;
+      publicRedactionEnabled?: boolean;
+      docs?: string[];
     },
   ) {
     type SnapshotRow = {
@@ -4644,10 +4677,15 @@ export class AttachmentsService {
       captured_valid_from: Date;
       captured_valid_to: Date | null;
       captured_is_justification: boolean;
+      captured_hides_in_public: boolean;
     };
 
     const rows = await tx.$queryRaw<SnapshotRow[]>(
-      this.buildAnalysisEffectiveSnapshotRowsQuery(input),
+      this.buildAnalysisEffectiveSnapshotRowsQuery({
+        ...input,
+        publicRedactionEnabled: Boolean(input.publicRedactionEnabled),
+        docs: input.docs ?? [],
+      }),
     );
 
     await tx.analysisAttachmentEffective.deleteMany({
@@ -4672,6 +4710,7 @@ export class AttachmentsService {
           capturedValidFrom: row.captured_valid_from,
           capturedValidTo: row.captured_valid_to,
           capturedIsJustification: row.captured_is_justification,
+          capturedHidesInPublic: Boolean(row.captured_hides_in_public),
           capturedAt: input.capturedAt,
         })),
       });
@@ -4710,6 +4749,7 @@ export class AttachmentsService {
       categoryCode: row.attachment.category.code,
       categoryName: row.attachment.category.name,
       isJustification: row.capturedIsJustification,
+      hidesInPublic: row.capturedHidesInPublic,
       visibility: row.capturedVisibility,
       originalFilename: row.attachment.originalFilename,
       contentType: row.attachment.contentType,
@@ -4816,6 +4856,9 @@ export class AttachmentsService {
         analysisId,
         capturedTargetStatus: AttachmentTargetStatus.APPROVED,
         capturedVisibility: AttachmentVisibility.PUBLIC,
+        ...(SHOW_PUBLIC_HIDING_ATTACHMENTS
+          ? {}
+          : { capturedHidesInPublic: false }),
       },
       include: {
         attachment: { include: { category: true } },
@@ -4846,6 +4889,9 @@ export class AttachmentsService {
         attachmentId,
         capturedTargetStatus: AttachmentTargetStatus.APPROVED,
         capturedVisibility: AttachmentVisibility.PUBLIC,
+        ...(SHOW_PUBLIC_HIDING_ATTACHMENTS
+          ? {}
+          : { capturedHidesInPublic: false }),
       },
       include: { attachment: true },
     });
@@ -4871,6 +4917,9 @@ export class AttachmentsService {
         analysisId,
         capturedTargetStatus: AttachmentTargetStatus.APPROVED,
         capturedVisibility: AttachmentVisibility.PUBLIC,
+        ...(SHOW_PUBLIC_HIDING_ATTACHMENTS
+          ? {}
+          : { capturedHidesInPublic: false }),
       },
       include: { attachment: true },
     });
@@ -4915,6 +4964,8 @@ export class AttachmentsService {
         createdAt: true,
         attachmentsSnapshotCutoffAt: true,
         attachmentsSnapshotCapturedAt: true,
+        analysisDocs: true,
+        publicRedactionEnabled: true,
       },
     });
     if (!analysis || analysis.status !== 'completed') {
@@ -4935,6 +4986,8 @@ export class AttachmentsService {
         analysisDate,
         cutoffAt,
         capturedAt,
+        publicRedactionEnabled: analysis.publicRedactionEnabled,
+        docs: normalizeDocList(analysis.analysisDocs),
       }),
     );
 

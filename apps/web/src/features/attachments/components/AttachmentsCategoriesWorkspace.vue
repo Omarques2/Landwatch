@@ -29,7 +29,7 @@
               <td class="px-4 py-3 font-mono text-xs text-muted-foreground">{{ category.code }}</td>
               <td class="px-4 py-3">
                 <AttachmentToneBadge :tone="category.isJustification ? 'review' : 'informative'">
-                  {{ category.isJustification ? 'Justificativa' : 'Informativo' }}
+                  {{ category.hidesInPublic ? 'Laudo técnico' : category.isJustification ? 'Justificativa' : 'Informativo' }}
                 </AttachmentToneBadge>
               </td>
               <td class="px-4 py-3 text-muted-foreground">
@@ -79,7 +79,14 @@
         <div class="grid gap-3 rounded-2xl border border-border bg-background p-4 text-sm">
           <label class="flex items-center justify-between gap-3">
             <span>Categoria de justificativa</span>
-            <input v-model="form.isJustification" type="checkbox" class="h-4 w-4 rounded border-border" />
+            <input v-model="form.isJustification" :disabled="form.hidesInPublic" type="checkbox" class="h-4 w-4 rounded border-border" />
+          </label>
+          <label class="flex items-center justify-between gap-3">
+            <span>
+              Oculta a área no PDF e na página pública
+              <span class="block text-xs text-muted-foreground">Vale só para análises novas.</span>
+            </span>
+            <input v-model="form.hidesInPublic" type="checkbox" class="h-4 w-4 rounded border-border" />
           </label>
           <label class="flex items-center justify-between gap-3">
             <span>Exige aprovação</span>
@@ -129,10 +136,18 @@ const form = reactive({
   name: '',
   description: '',
   isJustification: false,
+  hidesInPublic: false,
   requiresApproval: false,
   isPublicDefault: true,
   isActive: true,
 });
+
+watch(
+  () => form.hidesInPublic,
+  (hidesInPublic) => {
+    if (hidesInPublic) form.isJustification = true;
+  },
+);
 
 watch(
   () => form.isJustification,
@@ -150,6 +165,7 @@ function resetForm(category?: CategoryRow | null) {
   form.name = category?.name ?? '';
   form.description = category?.description ?? '';
   form.isJustification = Boolean(category?.isJustification);
+  form.hidesInPublic = Boolean(category?.hidesInPublic);
   form.requiresApproval = Boolean(category?.requiresApproval ?? category?.isJustification);
   form.isPublicDefault = category?.isPublicDefault ?? true;
   form.isActive = category?.isActive ?? true;
@@ -172,7 +188,8 @@ async function save() {
       code: form.code,
       name: form.name,
       description: form.description || undefined,
-      isJustification: form.isJustification,
+      isJustification: form.isJustification || form.hidesInPublic,
+      hidesInPublic: form.hidesInPublic,
       requiresApproval: form.isJustification ? true : form.requiresApproval,
       isPublicDefault: form.isJustification ? true : form.isPublicDefault,
       isActive: form.isActive,

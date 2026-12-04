@@ -359,12 +359,20 @@
                   <span
                     class="inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold"
                     :class="
-                      attachment.isJustification
-                        ? 'border-amber-200 bg-amber-50 text-amber-700'
-                        : 'border-sky-200 bg-sky-50 text-sky-700'
+                      attachment.hidesInPublic
+                        ? 'border-blue-200 bg-blue-50 text-blue-700'
+                        : attachment.isJustification
+                          ? 'border-amber-200 bg-amber-50 text-amber-700'
+                          : 'border-sky-200 bg-sky-50 text-sky-700'
                     "
                   >
-                    {{ attachment.isJustification ? "Justificativa" : "Informativo" }}
+                    {{
+                      attachment.hidesInPublic
+                        ? "Laudo técnico"
+                        : attachment.isJustification
+                          ? "Justificativa"
+                          : "Informativo"
+                    }}
                   </span>
                 </div>
                 <div class="mt-3">
@@ -493,6 +501,7 @@ type AnalysisDetail = {
       justificationStatus?: AnalysisJustificationStatus;
       totalHits?: number;
       justifiedHits?: number;
+      laudoHits?: number;
       overlapPct?: number;
       overlapAreaM2?: number;
     }>;
@@ -539,6 +548,7 @@ type AnalysisAttachment = {
   categoryCode: string;
   categoryName: string;
   isJustification: boolean;
+  hidesInPublic?: boolean;
   visibility: "PUBLIC" | "PRIVATE";
   originalFilename: string;
   contentType: string;
@@ -875,8 +885,12 @@ function datasetStatusTitle(item: {
   justificationStatus?: AnalysisJustificationStatus;
   totalHits?: number;
   justifiedHits?: number;
+  laudoHits?: number;
 }) {
   const summary = getAnalysisDatasetCoverageSummary(item);
+  if (getAnalysisDatasetStatusKind(item) === "laudo") {
+    return "Laudo técnico aprovado: esta área não aparece no PDF nem na página pública. Clique para abrir os anexos da análise.";
+  }
   if (isDatasetJustificationClickable(item)) {
     return summary
       ? `${summary}. Clique para abrir os anexos da análise.`

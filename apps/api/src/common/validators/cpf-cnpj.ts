@@ -4,6 +4,33 @@ export function sanitizeDoc(input?: string | null): string | null {
   return digits.length ? digits : null;
 }
 
+// Normalizes an analysis' stored document list (strings or
+// { docNormalized } objects) into unique digit-only documents.
+export function normalizeDocList(value: unknown): string[] {
+  if (!value) return [];
+  const rawList: unknown[] = Array.isArray(value) ? value : [value];
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawList) {
+    let raw: string | null = null;
+    if (typeof item === 'string') {
+      raw = item;
+    } else if (item && typeof item === 'object') {
+      const record = item as Record<string, unknown>;
+      if (typeof record.docNormalized === 'string') {
+        raw = record.docNormalized;
+      } else if (typeof record.doc_normalized === 'string') {
+        raw = record.doc_normalized;
+      }
+    }
+    const digits = raw ? sanitizeDoc(raw) : null;
+    if (!digits || seen.has(digits)) continue;
+    seen.add(digits);
+    normalized.push(digits);
+  }
+  return normalized;
+}
+
 function isRepeatedDigits(value: string): boolean {
   return /^(\d)\1+$/.test(value);
 }

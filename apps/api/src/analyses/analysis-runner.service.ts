@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Inject, Optional } from '@nestjs/common';
 import { AnalysisKind, Prisma } from '@prisma/client';
+import { normalizeDocList } from '../common/validators/cpf-cnpj';
 import { PrismaService } from '../prisma/prisma.service';
 import { LandwatchStatusService } from '../landwatch-status/landwatch-status.service';
 import { AttachmentsService } from '../attachments/attachments.service';
@@ -149,6 +150,7 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
           scheduleId: true,
           orgId: true,
           attachmentsSnapshotCutoffAt: true,
+          publicRedactionEnabled: true,
         },
       });
       if (!analysis) return;
@@ -293,6 +295,8 @@ export class AnalysisRunnerService implements OnModuleInit, OnModuleDestroy {
             cutoffAt:
               analysis.attachmentsSnapshotCutoffAt ?? this.nowProvider(),
             capturedAt,
+            publicRedactionEnabled: analysis.publicRedactionEnabled ?? false,
+            docs: normalizeDocList(analysis.analysisDocs),
           },
         );
         await tx.analysis.update({

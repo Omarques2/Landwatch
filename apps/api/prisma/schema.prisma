@@ -227,6 +227,9 @@ model Analysis {
   hasIntersections              Boolean            @default(false) @map("has_intersections")
   intersectionCount             Int                @default(0) @map("intersection_count")
   overlapSummary                Json?              @map("overlap_summary")
+  // Analyses created after the "Laudo técnico" rollout hide laudo-covered
+  // features from the PDF and public page; older analyses keep showing them.
+  publicRedactionEnabled        Boolean            @default(true) @map("public_redaction_enabled")
   analysisKind                  AnalysisKind       @default(STANDARD) @map("analysis_kind")
   scheduleId                    String?            @map("schedule_id") @db.Uuid
 
@@ -431,6 +434,7 @@ model AttachmentCategory {
   name             String
   description      String?
   isJustification  Boolean  @default(false) @map("is_justification")
+  hidesInPublic    Boolean  @default(false) @map("hides_in_public")
   requiresApproval Boolean  @default(false) @map("requires_approval")
   isPublicDefault  Boolean  @default(true) @map("is_public_default")
   isActive         Boolean  @default(true) @map("is_active")
@@ -604,6 +608,7 @@ model AnalysisAttachmentEffective {
   capturedValidFrom       DateTime               @map("captured_valid_from") @db.Date
   capturedValidTo         DateTime?              @map("captured_valid_to") @db.Date
   capturedIsJustification Boolean                @map("captured_is_justification")
+  capturedHidesInPublic   Boolean                @default(false) @map("captured_hides_in_public")
   capturedAt              DateTime               @default(now()) @map("captured_at") @db.Timestamptz(6)
 
   analysis           Analysis         @relation(fields: [analysisId], references: [id], onDelete: Cascade)
