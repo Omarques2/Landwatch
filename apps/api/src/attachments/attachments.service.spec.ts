@@ -1891,6 +1891,9 @@ describe('AttachmentsService', () => {
     );
     expect(enabled.sql).toContain('lw_doc_index');
     expect(enabled.sql).toContain('AS captured_hides_in_public');
+    expect(enabled.sql).toContain('"app"."analysis_dataset"');
+    expect(enabled.sql).toContain("an.analysis_kind = 'STANDARD'");
+    expect(enabled.sql).toContain('di.dataset_id IN');
     expect(enabled.values).toEqual(
       expect.arrayContaining([['52998224725'], true]),
     );

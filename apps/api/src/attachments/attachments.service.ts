@@ -4564,6 +4564,19 @@ export class AttachmentsService {
           AND di.valid_from <= ${input.analysisDate}::date
           AND (di.valid_to IS NULL OR di.valid_to > ${input.analysisDate}::date)
           AND (di.date_closed IS NULL OR di.date_closed > ${input.analysisDate}::date)
+          -- STANDARD analyses only reflect their frozen dataset list; DETER
+          -- has none and keeps matching every dataset.
+          AND (
+            NOT EXISTS (
+              SELECT 1 FROM "app"."analysis" an
+              WHERE an.id = ${input.analysisId}::uuid
+                AND an.analysis_kind = 'STANDARD'
+            )
+            OR di.dataset_id IN (
+              SELECT ad.dataset_id FROM "app"."analysis_dataset" ad
+              WHERE ad.analysis_id = ${input.analysisId}::uuid
+            )
+          )
       )
       SELECT DISTINCT ON (t.id)
         a.id AS attachment_id,
