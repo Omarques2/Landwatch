@@ -9,6 +9,40 @@ Este arquivo mostra exemplos práticos de como usar os parâmetros mais comuns.
 
 ---
 
+## Baixar SHPs PRODES localmente para QGIS (sem banco)
+
+Na raiz do repositório, usando a imagem Docker já construída:
+
+```bash
+mkdir -p "$HOME/Downloads/prodes-2009-2011"
+sudo docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$PWD/apps/Versionamento:/app:ro" \
+  -v "$HOME/Downloads/prodes-2009-2011:/downloads" \
+  landwatch-versionamento:prod \
+  python -u jobs/download_prodes_local.py --output /downloads --years 2009 2010 2011
+```
+
+O script reaproveita o downloader PRODES e tenta todos os seis biomas e a fonte
+Amazônia Legal. Anos explícitos não usam o limite de 2020 do job de ingestão.
+Não carrega `.env`, não conecta ao banco e não publica arquivos no Blob Storage.
+O volume com os scripts permite usar a imagem existente sem reconstruí-la.
+
+Os arquivos ficam em `~/Downloads/prodes-2009-2011/PRODES/<fonte>/`.
+Abra os `.shp` no QGIS mantendo os arquivos auxiliares na mesma pasta.
+O `resumo_download.json` registra cada fonte/ano como `downloaded`, `empty` ou
+`error`. Falhas não impedem os demais downloads, mas o comando termina com
+código 1 se houver algum erro. Uma nova execução baixa novamente os anos pedidos.
+Para limitar a execução, acrescente `--workspaces prodes-cerrado-nb`, por exemplo.
+
+Com GeoPandas e requests instalados, também pode executar sem Docker:
+
+```bash
+python3 -u apps/Versionamento/jobs/download_prodes_local.py \
+  --output "$HOME/Downloads/prodes-2009-2011" --years 2009 2010 2011
+```
+
+---
+
 ## bulk_ingest.py
 
 ### Comando validado (Bash) - SemasMT
