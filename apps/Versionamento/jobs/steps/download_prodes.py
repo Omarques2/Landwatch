@@ -27,11 +27,11 @@ LAYERS = [
 MIN_YEAR_BY_WS = {
     "prodes-amazon-nb": 2008,
     "prodes-legal-amz": 2008,
-    "prodes-caatinga-nb": 2020,
-    "prodes-cerrado-nb": 2020,
-    "prodes-mata-atlantica-nb": 2020,
-    "prodes-pampa-nb": 2020,
-    "prodes-pantanal-nb": 2020,
+    "prodes-caatinga-nb": 2008,
+    "prodes-cerrado-nb": 2008,
+    "prodes-mata-atlantica-nb": 2008,
+    "prodes-pampa-nb": 2008,
+    "prodes-pantanal-nb": 2008,
 }
 
 session = requests.Session()
