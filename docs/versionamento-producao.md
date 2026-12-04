@@ -178,50 +178,55 @@ sudo docker run --rm \
 
 ## Ingerir CNUC local
 
-Use este fluxo quando o link publico do CNUC estiver bloqueando download automatico, como pode acontecer com links do SharePoint.
+Use este fluxo para atualizar `UNIDADES_CONSERVACAO` com arquivos baixados manualmente. Os sites do
+MMA (CNUC) e do ICMBio (UCs federais) costumam bloquear download automatico (`curl` recebe `403`), entao
+baixe os dois ZIPs pelo navegador.
 
-Importante: nao ingira o SHP cru do `UCS_CNUC` diretamente como dataset final, salvo se essa for a intencao. No fluxo atual, o CNUC e combinado com a base federal de UCS para gerar o dataset final:
+Importante: nao ingira o SHP cru do CNUC. O `prepare_ucs.py` combina Federal + CNUC e aplica as
+substituicoes curadas de `apps/Versionamento/overrides/ucs` (ex.: 12 UCs estaduais do TO; ver
+`docs/ucs-prepare-contract.md`, secao 4.1), gerando o dataset final `UNIDADES_CONSERVACAO`.
 
-```text
-UNIDADES_CONSERVACAO
-```
+### 1) Baixar e extrair
 
-### 1) Preparar arquivos locais
-
-Coloque o ZIP do CNUC baixado pelo navegador em `~/Downloads/cnuc_2026_03_atualizado.zip`.
-
-Depois prepare a pasta de trabalho:
-
-```bash
-cd ~/Desktop/Projetos/Sigfarm/LandWatch
-
-WORK=/tmp/landwatch-versionamento-work/manual-ucs
-
-rm -rf "$WORK"
-mkdir -p "$WORK/cnuc" "$WORK/federal" "$WORK/prepared"
-
-unzip -o "$HOME/Downloads/cnuc_2026_03_atualizado.zip" -d "$WORK/cnuc"
-
-curl -L \
-  -o "$WORK/ucs_federal.zip" \
-  "https://www.gov.br/icmbio/pt-br/dados_geoespaciais/mapa-tematico-e-dados-geoestatisticos-das-unidades-de-conservacao-federais/limite_ucs_federais_032016_a2_.zip"
-
-unzip -o "$WORK/ucs_federal.zip" -d "$WORK/federal"
-```
-
-Confira se existem shapefiles nos dois lados:
+- CNUC: dados.mma.gov.br, dataset "Unidades de Conservacao" (ex.: `cnuc_2026_07.zip`).
+- Federal: gov.br/icmbio, pagina "Mapa tematico e dados geoestatisticos das unidades de conservacao
+  federais" (ex.: `limites_ucs_federais_032026_a-1.zip`).
 
 ```bash
-find "$WORK/cnuc" "$WORK/federal" -iname "*.shp"
+cd ~/Desktop/Projetos/Sigfarm/Landwatch
+
+WORK=/tmp/landwatch-versionamento-work
+sudo rm -rf "$WORK/manual-ucs" "$WORK/UCS"
+mkdir -p "$WORK/manual-ucs/cnuc" "$WORK/manual-ucs/federal" "$WORK/UCS"
+
+unzip -o ~/Downloads/cnuc_2026_07.zip -d "$WORK/manual-ucs/cnuc"
+unzip -o ~/Downloads/limites_ucs_federais_032026_a-1.zip -d "$WORK/manual-ucs/federal"
+
+find "$WORK/manual-ucs" -iname "*.shp"
 ```
 
-### 2) Preparar, ingerir e gerar PMTiles
+O ZIP do CNUC pode trazer duas camadas: poligonos (ex.: `cnuc_26_07_31.shp`) e pontos
+(ex.: `cnuc_2026_07_pontos.shp`, UCs sem limite). **Use somente a de poligonos**; o comando abaixo ignora
+arquivos com `pontos` no nome. Se houver outro SHP extra, troque o `find` por um caminho fixo.
 
-Ajuste `--snapshot-date` se quiser usar outra data. Para o CNUC de marco/2026, o exemplo abaixo usa `2026-03-30`.
+### 2) Rebuild da imagem
+
+Necessario quando o codigo ou `overrides/ucs` mudarem desde o ultimo build:
+
+```bash
+sudo docker build -f apps/Versionamento/Dockerfile -t landwatch-versionamento:prod .
+```
+
+### 3) Preparar, ingerir e gerar PMTiles
+
+O `bulk_ingest.py` deduz a categoria pela **primeira pasta abaixo de `/work`**. Por isso o SHP preparado
+precisa ficar em `/work/UCS/`; em outra pasta o ingest descarta o arquivo e mostra `FILES=0`.
+
+Use uma `--snapshot-date` maior que a do ultimo snapshot do dataset.
 
 ```bash
 sudo docker run --rm \
-  --env-file apps/Versionamento/.env \
+  --env-file apps/Versionamento/.env.prod \
   -e TMPDIR=/work \
   -v /tmp/landwatch-versionamento-work:/work \
   landwatch-versionamento:prod \
@@ -229,21 +234,25 @@ sudo docker run --rm \
     set -e
 
     FED_SHP="$(find /work/manual-ucs/federal -iname "*.shp" | head -n 1)"
-    CNUC_SHP="$(find /work/manual-ucs/cnuc -iname "cnuc_2026_03*.shp" | head -n 1)"
+    CNUC_SHP="$(find /work/manual-ucs/cnuc -iname "*.shp" ! -iname "*pontos*" | head -n 1)"
 
     test -n "$FED_SHP"
     test -n "$CNUC_SHP"
+    echo "FED_SHP=$FED_SHP"
+    echo "CNUC_SHP=$CNUC_SHP"
 
     python jobs/steps/prepare_ucs.py \
       --fed-shp "$FED_SHP" \
       --cnuc-shp "$CNUC_SHP" \
-      --output-dir /work/manual-ucs/prepared \
+      --output-dir /work/UCS \
       --output-stem UNIDADES_CONSERVACAO
 
+    cat /work/UCS/UNIDADES_CONSERVACAO.qa.json
+
     python bulk_ingest.py \
-      --files /work/manual-ucs/prepared/UNIDADES_CONSERVACAO.shp \
+      --files /work/UCS/UNIDADES_CONSERVACAO.shp \
       --category UCS \
-      --snapshot-date 2026-05-21
+      --snapshot-date 2026-12-04
 
     python build_pmtiles.py --dataset-codes UNIDADES_CONSERVACAO
   '
@@ -251,27 +260,40 @@ sudo docker run --rm \
 
 Esse comando faz:
 
-- prepara o SHP final `UNIDADES_CONSERVACAO.shp`, aplicando as substituicoes curadas de `apps/Versionamento/overrides/ucs` (ex.: 12 UCs estaduais do TO com limite oficial; ver `docs/ucs-prepare-contract.md`, secao 4.1);
-- ingere o dataset `UNIDADES_CONSERVACAO` na categoria `UCS`;
-- atualiza as materialized views no fim do `bulk_ingest.py`;
+- prepara o SHP final `UNIDADES_CONSERVACAO.shp` em `/work/UCS/`, aplicando as substituicoes de `overrides/ucs`;
+- mostra o QA do prepare (confira `overrides_added`, `overrides_replaced` e `overrides_replaced_missing`);
+- ingere o dataset `UNIDADES_CONSERVACAO` na categoria `UCS` (o log deve mostrar `FILES=1`);
+- atualiza os caches e materialized views no fim do `bulk_ingest.py`;
 - publica o PMTiles de `UNIDADES_CONSERVACAO`.
 
-Se o `find` nao localizar o CNUC porque o nome interno do SHP veio diferente, rode:
+Cuidados:
 
-```bash
-find /tmp/landwatch-versionamento-work/manual-ucs/cnuc -iname "*.shp"
+- Se o log mostrar `FILES=0`, pare com Ctrl+C: o arquivo nao foi encontrado. Uma execucao sem arquivo
+  ainda dispara refresh completo de todos os caches, o que e lento e pode bloquear o refresh do ingest certo.
+- Se o prepare falhar com `UC(s) nao listada(s) cobrem a area de substituicoes`, o CNUC recodificou uma UC
+  substituida: ajuste `replaces_cnuc_code` em `overrides/ucs/<conjunto>/overrides.json` e rode de novo.
+- Rode o comando a partir de um terminal do sistema (nao de dentro de um sandbox/flatpak), para que o
+  `/tmp` montado no Docker seja o mesmo onde os ZIPs foram extraidos.
+
+### 4) Conferir caches
+
+Depois do ingest, os caches de UCs devem ter o mesmo total de feicoes ativas:
+
+```sql
+WITH ds AS (SELECT dataset_id FROM landwatch.lw_dataset WHERE code = 'UNIDADES_CONSERVACAO')
+SELECT
+  (SELECT COUNT(*) FROM landwatch.lw_feature_state s JOIN ds USING (dataset_id) WHERE s.is_present) AS ativas,
+  (SELECT COUNT(*) FROM landwatch.mv_feature_geom_active m JOIN ds USING (dataset_id)) AS geom_cache,
+  (SELECT COUNT(*) FROM landwatch.mv_feature_active_attrs_light m JOIN ds USING (dataset_id)) AS attrs_cache,
+  (SELECT COUNT(*) FROM landwatch.mv_feature_tooltip_active m JOIN ds USING (dataset_id)) AS tooltip_cache;
 ```
 
-Depois substitua no comando o trecho:
+Se `attrs_cache` ou `tooltip_cache` ficarem diferentes de `ativas` (ex.: refresh completo concorrente
+rodou antes do ingest atualizar `mv_feature_geom_active`), refaca so para o dataset:
 
-```bash
-CNUC_SHP="$(find /work/manual-ucs/cnuc -iname "cnuc_2026_03*.shp" | head -n 1)"
-```
-
-por um caminho fixo, por exemplo:
-
-```bash
-CNUC_SHP="/work/manual-ucs/cnuc/caminho/do/arquivo.shp"
+```sql
+SELECT * FROM landwatch.refresh_feature_active_attrs_light_cache(ARRAY['UNIDADES_CONSERVACAO']);
+SELECT * FROM landwatch.refresh_feature_tooltip_active_cache(ARRAY['UNIDADES_CONSERVACAO']);
 ```
 
 ## Validacao no banco
