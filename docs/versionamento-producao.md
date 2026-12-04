@@ -43,7 +43,7 @@ Observacoes:
 Este comando executa `PRODES`, `DETER`, `SICAR` e `URL`.
 
 ```bash
-cd ~/Desktop/Projetos/Sigfarm/LandWatch
+cd ~/Desktop/Projetos/Sigfarm/Landwatch
 
 sudo docker build -f apps/Versionamento/Dockerfile -t landwatch-versionamento:prod .
 
@@ -251,7 +251,7 @@ sudo docker run --rm \
 
 Esse comando faz:
 
-- prepara o SHP final `UNIDADES_CONSERVACAO.shp`;
+- prepara o SHP final `UNIDADES_CONSERVACAO.shp`, aplicando as substituicoes curadas de `apps/Versionamento/overrides/ucs` (ex.: 12 UCs estaduais do TO com limite oficial; ver `docs/ucs-prepare-contract.md`, secao 4.1);
 - ingere o dataset `UNIDADES_CONSERVACAO` na categoria `UCS`;
 - atualiza as materialized views no fim do `bulk_ingest.py`;
 - publica o PMTiles de `UNIDADES_CONSERVACAO`.

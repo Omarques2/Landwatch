@@ -1,0 +1,105 @@
+{
+  "description": "UCs estaduais do Tocantins com limite oficial do arquivo Unidades_Conservacao_tocantins.zip (recebido em 2026-12-04), substituindo o registro do CNUC. Selecionadas por nome identico e IoU >= 0,8 contra a producao.",
+  "source": "ESTADUAL_TO",
+  "shapefile": "Unidades_Conservacao_TO.shp",
+  "name_field": "Unidades",
+  "key_suffix": "-TO",
+  "items": [
+    {
+      "zip_name": "Parque Estadual do Jalapão",
+      "replaces_cnuc_code": "0000.17.1486",
+      "nome_uc": "PARQUE ESTADUAL DO JALAPÃO",
+      "categoria": "Parque",
+      "grupo": "Proteção Integral",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "Parque Estadual do Cantão",
+      "replaces_cnuc_code": "0000.17.1487",
+      "nome_uc": "PARQUE ESTADUAL DO CANTÃO",
+      "categoria": "Parque",
+      "grupo": "Proteção Integral",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "Parque Estadual do Lajeado",
+      "replaces_cnuc_code": "0000.17.1488",
+      "nome_uc": "PARQUE ESTADUAL DO LAJEADO",
+      "categoria": "Parque",
+      "grupo": "Proteção Integral",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "Monumento Natural das Árvores Fossilizadas do Estado do Tocantins",
+      "replaces_cnuc_code": "0000.17.1489",
+      "nome_uc": "MONUMENTO NATURAL DAS ÁRVORES FOSSILIZADAS DO ESTADO DO TOCANTINS",
+      "categoria": "Monumento Natural",
+      "grupo": "Proteção Integral",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "APA das Nascentes de Araguaína",
+      "replaces_cnuc_code": "0000.17.1491",
+      "nome_uc": "ÁREA DE PROTEÇÃO AMBIENTAL DAS NASCENTES DE ARAGUAINA",
+      "categoria": "Área de Proteção Ambiental",
+      "grupo": "Uso Sustentável",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "APA Lago de São Salvador do Tocantins, Paranã e Palmeirópolis",
+      "replaces_cnuc_code": "0000.17.1492",
+      "nome_uc": "ÁREA DE PROTEÇÃO AMBIENTAL LAGO DE SÃO SALVADOR DO TOCANTINS, PARANÃ E PALMEIRÓPOLIS",
+      "categoria": "Área de Proteção Ambiental",
+      "grupo": "Uso Sustentável",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "APA Lago de Peixe / Angical",
+      "replaces_cnuc_code": "0000.17.1494",
+      "nome_uc": "ÁREA DE PROTEÇÃO AMBIENTAL LAGO DE PEIXE/ANGICAL",
+      "categoria": "Área de Proteção Ambiental",
+      "grupo": "Uso Sustentável",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "APA Lago de Palmas",
+      "replaces_cnuc_code": "0000.17.1497",
+      "nome_uc": "ÁREA DE PROTEÇÃO AMBIENTAL LAGO DE PALMAS",
+      "categoria": "Área de Proteção Ambiental",
+      "grupo": "Uso Sustentável",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "APA Serra do Lajeado",
+      "replaces_cnuc_code": "0000.17.1498",
+      "nome_uc": "ÁREA DE PROTEÇÃO AMBIENTAL SERRA DO LAJEADO",
+      "categoria": "Área de Proteção Ambiental",
+      "grupo": "Uso Sustentável",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "APA Jalapão",
+      "replaces_cnuc_code": "0000.17.1499",
+      "nome_uc": "ÁREA DE PROTEÇÃO AMBIENTAL JALAPÃO",
+      "categoria": "Área de Proteção Ambiental",
+      "grupo": "Uso Sustentável",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "APA Foz do Rio Santa Tereza",
+      "replaces_cnuc_code": "0000.17.1500",
+      "nome_uc": "ÁREA DE PROTEÇÃO AMBIENTAL FOZ DO RIO SANTA TEREZA",
+      "categoria": "Área de Proteção Ambiental",
+      "grupo": "Uso Sustentável",
+      "esfera": "Estadual"
+    },
+    {
+      "zip_name": "APA Ilha do Bananal/Cantão",
+      "replaces_cnuc_code": "0000.17.1501",
+      "nome_uc": "ÁREA DE PROTEÇÃO AMBIENTAL ILHA DO BANANAL/CANTÃO",
+      "categoria": "Área de Proteção Ambiental",
+      "grupo": "Uso Sustentável",
+      "esfera": "Estadual"
+    }
+  ]
+}

@@ -46,7 +46,31 @@ Regras:
 5. `categoria`, `grupo`, `esfera` no output vem do CNUC para linhas federais e complementares.
 6. Campo `source` no output:
    - `FEDERAL` para linhas vindas do SHP federal,
-   - `CNUC_COMPLEMENTAR` para linhas vindas do anti-join do CNUC.
+   - `CNUC_COMPLEMENTAR` para linhas vindas do anti-join do CNUC,
+   - valor do conjunto de substituicao (ex.: `ESTADUAL_TO`) para UCs substituidas (ver secao 4.1).
+
+### 4.1) Substituicoes curadas (`overrides/ucs`)
+
+Algumas UCs do CNUC sao trocadas por limites oficiais estaduais. Cada subdiretorio de
+`apps/Versionamento/overrides/ucs/` e um conjunto (`overrides.json` + shapefile). Hoje existe
+`tocantins/` (12 UCs estaduais do TO, `source=ESTADUAL_TO`).
+
+Regras (etapa `apply_ucs_overrides`, aplicada no fim do prepare, em todo run):
+
+1. A linha cujo `cnuc_code` esta em `replaces_cnuc_code` sai do output. No ingest (snapshot
+   completo) a feicao antiga do CNUC fica `is_present=false`.
+2. Entra uma linha nova com `cnuc_code = <codigo substituido><key_suffix>` (ex.: `0000.17.1487-TO`),
+   geometria do shapefile (feicoes com o mesmo nome sao unidas) e `nome_uc`/`categoria`/`grupo`/`esfera`
+   fixados no JSON.
+3. Como a troca e reaplicada em todo prepare, uma nova versao do CNUC nao reativa a UC substituida.
+4. Codigo substituido ausente da base: aviso e metrica `overrides_replaced_missing`; a substituicao continua.
+5. Bloqueante: linha nao listada com IoU >= 0,5 contra uma substituicao (sinal de que o CNUC
+   recodificou a UC). Corrigir `replaces_cnuc_code` no JSON e rodar de novo.
+6. `run()` usa `overrides/ucs` do repo por padrao (`LANDWATCH_UCS_OVERRIDES_ROOT` sobrescreve);
+   a CLI aceita `--overrides-root`.
+
+Para adicionar UCs: incluir o item no `overrides.json` (nome exato do shapefile + codigo CNUC + atributos)
+ou criar um novo subdiretorio com outro `source`/`key_suffix`.
 
 ## 5) Schema final do SHP preparado
 
@@ -63,7 +87,7 @@ Campos minimos obrigatorios:
 | `categoria` | String (ate 80) | Nao | CNUC `categoria` |
 | `grupo` | String (ate 80) | Nao | CNUC `grupo` |
 | `esfera` | String (ate 80) | Nao | CNUC `esfera` |
-| `source` | String (ate 20) | Nao | `FEDERAL` ou `CNUC_COMPLEMENTAR` |
+| `source` | String (ate 20) | Nao | `FEDERAL`, `CNUC_COMPLEMENTAR` ou `source` de um conjunto de substituicao (ex.: `ESTADUAL_TO`) |
 | `geometry` | Polygon/MultiPolygon SRID 4674 | Nao | Prioridade geometrica Federal na intersecao |
 
 ## 6) Regras bloqueantes de qualidade
@@ -75,7 +99,7 @@ O preprocess deve falhar (nao seguir para ingest) se qualquer item abaixo ocorre
 3. `categoria` nula/vazia.
 4. `nome_uc` nulo/vazio.
 5. geometria nula.
-6. `source` fora de `FEDERAL` / `CNUC_COMPLEMENTAR`.
+6. `source` fora de `FEDERAL` / `CNUC_COMPLEMENTAR` / conjuntos de substituicao.
 7. Cobertura do CNUC sobre codigos federais abaixo de 99%:
    - `intersect_codes / fed_codes < 0.99`
 
@@ -150,7 +174,7 @@ ogrinfo -ro "work/.../UNIDADES_CONSERVACAO.shp" -dialect SQLite \
                SUM(CASE WHEN categoria IS NULL OR TRIM(categoria)='' THEN 1 ELSE 0 END) AS null_categoria,
                SUM(CASE WHEN grupo IS NULL OR TRIM(grupo)='' THEN 1 ELSE 0 END) AS null_grupo,
                SUM(CASE WHEN esfera IS NULL OR TRIM(esfera)='' THEN 1 ELSE 0 END) AS null_esfera,
-               SUM(CASE WHEN source NOT IN ('FEDERAL','CNUC_COMPLEMENTAR') OR source IS NULL THEN 1 ELSE 0 END) AS invalid_source,
+               SUM(CASE WHEN source NOT IN ('FEDERAL','CNUC_COMPLEMENTAR','ESTADUAL_TO') OR source IS NULL THEN 1 ELSE 0 END) AS invalid_source,
                SUM(CASE WHEN Geometry IS NULL THEN 1 ELSE 0 END) AS null_geom
         FROM UNIDADES_CONSERVACAO"
 ```

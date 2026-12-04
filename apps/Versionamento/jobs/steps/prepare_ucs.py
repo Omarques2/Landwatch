@@ -15,12 +15,14 @@ try:
         build_prepared_novas_fontes_ucs,
         discover_source_layers as discover_novas_fontes_layers,
     )
+    from .ucs_overrides import DEFAULT_OVERRIDES_ROOT, apply_ucs_overrides, load_ucs_overrides
 except ImportError:  # suporte a execucao direta via `python prepare_ucs.py`
     from common import DatasetArtifact, ensure_dir, log_info, log_warn
     from prepare_ucs_novas_fontes import (
         build_prepared_novas_fontes_ucs,
         discover_source_layers as discover_novas_fontes_layers,
     )
+    from ucs_overrides import DEFAULT_OVERRIDES_ROOT, apply_ucs_overrides, load_ucs_overrides
 
 OUTPUT_DATASET_CODE = "UNIDADES_CONSERVACAO"
 OUTPUT_FILENAME = f"{OUTPUT_DATASET_CODE}.shp"
@@ -360,6 +362,7 @@ def prepare_ucs_files(
     output_dir: Path,
     output_stem: str = OUTPUT_DATASET_CODE,
     novas_fontes_root: Optional[Path] = None,
+    overrides_root: Optional[Path] = None,
 ) -> PrepareUcsResult:
     if not fed_shp.exists():
         raise FileNotFoundError(f"SHP federal nao encontrado: {fed_shp}")
@@ -375,6 +378,11 @@ def prepare_ucs_files(
     if novas_fontes_root is not None:
         prepared, extra_metrics = _merge_with_novas_fontes(prepared, novas_fontes_root)
         metrics.update(extra_metrics)
+        metrics["output_total"] = int(len(prepared))
+    if overrides_root is not None:
+        prepared, override_metrics = apply_ucs_overrides(prepared, load_ucs_overrides(overrides_root))
+        _validate_prepared_output(prepared)
+        metrics.update(override_metrics)
         metrics["output_total"] = int(len(prepared))
 
     _delete_shapefile_family(output_shp)
@@ -395,6 +403,7 @@ def prepare_ucs_files(
                 f"cnuc_complement={metrics['cnuc_complement']}",
                 f"fed_missing_cnuc_categoria={metrics['fed_missing_cnuc_categoria']}",
                 f"novas_output_total={metrics.get('novas_output_total', 0)}",
+                f"overrides_added={metrics.get('overrides_added', 0)}",
                 f"dropped_null_geom={metrics['dropped_null_geom']}",
                 f"output_total={metrics['output_total']}",
             ]
@@ -457,12 +466,15 @@ def run(
     fed_shp, cnuc_shp = find_ucs_source_shps(artifacts)
     novas_fontes_env = os.environ.get("LANDWATCH_UCS_NOVAS_FONTES_ROOT", "").strip()
     novas_fontes_root = Path(novas_fontes_env) if novas_fontes_env else None
+    overrides_env = os.environ.get("LANDWATCH_UCS_OVERRIDES_ROOT", "").strip()
+    overrides_root = Path(overrides_env) if overrides_env else DEFAULT_OVERRIDES_ROOT
     output_dir = work_dir / "URL" / "UCS"
     result = prepare_ucs_files(
         fed_shp=fed_shp,
         cnuc_shp=cnuc_shp,
         output_dir=output_dir,
         novas_fontes_root=novas_fontes_root,
+        overrides_root=overrides_root,
     )
     return DatasetArtifact(
         category="UCS",
@@ -474,6 +486,7 @@ def run(
             "fed_shp": str(fed_shp),
             "cnuc_shp": str(cnuc_shp),
             "novas_fontes_root": str(novas_fontes_root) if novas_fontes_root else None,
+            "overrides_root": str(overrides_root),
             "qa_report": str(result.qa_report_path),
             "qa_metrics": result.metrics,
         },
@@ -491,6 +504,11 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="Diretorio com as NovasFontes para incrementar no dataset final (opcional).",
     )
+    parser.add_argument(
+        "--overrides-root",
+        default=str(DEFAULT_OVERRIDES_ROOT),
+        help="Diretorio com substituicoes curadas de UCs do CNUC (overrides/ucs do repo por padrao).",
+    )
     return parser.parse_args()
 
 
@@ -502,6 +520,7 @@ def main() -> int:
         output_dir=Path(args.output_dir),
         output_stem=args.output_stem,
         novas_fontes_root=Path(args.novas_fontes_root) if args.novas_fontes_root else None,
+        overrides_root=Path(args.overrides_root),
     )
     log_info(f"SHP saida: {result.output_shp}")
     log_info(f"QA report: {result.qa_report_path}")

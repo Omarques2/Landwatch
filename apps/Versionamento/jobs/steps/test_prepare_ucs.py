@@ -197,6 +197,75 @@ class PrepareUcsTest(unittest.TestCase):
         self.assertIn("novas_output_total", result.metrics)
         self.assertEqual(result.metrics["novas_output_total"], 1)
 
+    def test_prepare_ucs_files_applies_overrides_replacing_cnuc_row(self):
+        fed_path = self.tmp_dir / "limites_fed.shp"
+        cnuc_path = self.tmp_dir / "cnuc.shp"
+        self._make_federal().to_file(fed_path, driver="ESRI Shapefile", encoding="UTF-8")
+        self._make_cnuc().to_file(cnuc_path, driver="ESRI Shapefile", encoding="UTF-8")
+
+        overrides_root = self.tmp_dir / "overrides"
+        set_dir = overrides_root / "teste"
+        set_dir.mkdir(parents=True)
+        gpd.GeoDataFrame(
+            {"Unidades": ["APA Oficial"]}, geometry=[self._poly(20, 20, 2)], crs="EPSG:4674"
+        ).to_file(set_dir / "ucs.shp", driver="ESRI Shapefile", encoding="UTF-8")
+        (set_dir / "overrides.json").write_text(
+            json.dumps(
+                {
+                    "source": "ESTADUAL_XX",
+                    "shapefile": "ucs.shp",
+                    "name_field": "Unidades",
+                    "key_suffix": "-XX",
+                    "items": [
+                        {
+                            "zip_name": "APA Oficial",
+                            "replaces_cnuc_code": "0000.00.0003",
+                            "nome_uc": "APA OFICIAL",
+                            "categoria": "APA",
+                            "grupo": "USO SUSTENTAVEL",
+                            "esfera": "ESTADUAL",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        result = prepare_ucs_files(
+            fed_shp=fed_path,
+            cnuc_shp=cnuc_path,
+            output_dir=self.tmp_dir / "prepared_with_overrides",
+            overrides_root=overrides_root,
+        )
+
+        out = gpd.read_file(result.output_shp)
+        codes = set(out["cnuc_code"])
+        self.assertNotIn("0000.00.0003", codes)
+        self.assertIn("0000.00.0003-XX", codes)
+        self.assertEqual(out[out["cnuc_code"] == "0000.00.0003-XX"].iloc[0]["source"], "ESTADUAL_XX")
+        qa = json.loads(result.qa_report_path.read_text(encoding="utf-8"))
+        self.assertEqual(qa["overrides_replaced"], 1)
+        self.assertEqual(qa["overrides_added"], 1)
+        self.assertEqual(qa["output_total"], 3)
+
+    def test_run_applies_repo_overrides_by_default(self):
+        fed_path = self.tmp_dir / "raw" / "UCS" / "fed.shp"
+        cnuc_path = self.tmp_dir / "raw" / "UCS" / "cnuc.shp"
+        fed_path.parent.mkdir(parents=True, exist_ok=True)
+        self._make_federal().to_file(fed_path, driver="ESRI Shapefile", encoding="UTF-8")
+        self._make_cnuc().to_file(cnuc_path, driver="ESRI Shapefile", encoding="UTF-8")
+        artifacts = [
+            DatasetArtifact(category="UCS", dataset_code="FED", files=[fed_path], snapshot_date="2026-04-09"),
+            DatasetArtifact(category="UCS", dataset_code="CNUC", files=[cnuc_path], snapshot_date="2026-04-09"),
+        ]
+
+        out = run(artifacts=artifacts, work_dir=self.tmp_dir / "work", snapshot_date="2026-04-09")
+
+        shp = next(p for p in out.files if p.suffix.lower() == ".shp")
+        codes = set(gpd.read_file(shp)["cnuc_code"])
+        self.assertIn("0000.17.1487-TO", codes)
+        self.assertEqual(out.extra["qa_metrics"]["overrides_added"], 12)
+
     def test_run_detects_sources_and_returns_single_prepared_artifact(self):
         fed = self._make_federal()
         cnuc = self._make_cnuc()
