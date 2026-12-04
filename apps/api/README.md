@@ -57,6 +57,37 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
+### Imagens Landsat sem credenciais
+
+A operação `landsat` de `POST /v1/gee/car/stream` usa o catálogo público
+[STAC do INPE](https://data.inpe.br/docs/stac/), coleção `landsat-2`, e lê somente
+as regiões necessárias dos GeoTIFFs por HTTP Range. Não usa Earth Engine,
+token do provedor, URLs assinadas ou cadastro externo. A autorização de acesso
+à fazenda e à funcionalidade continua sendo a mesma das outras operações.
+
+O intervalo deve começar no primeiro dia do mês e terminar no primeiro dia
+do mês seguinte (exclusivo), a partir de janeiro de 1985. A imagem é uma mediana
+RGB das cenas com cobertura de nuvens menor que 20%, após mascarar nuvens,
+sombras, neve, saturação e pixels sem dados. A composição fica recortada ao
+polígono, em grade UTM de 30 m. A resposta inclui PNG, GeoTIFF RGB em data URLs,
+datas das cenas utilizadas, sensores e percentual de pixels válidos na área.
+O GeoTIFF contém cores para visualização, e não bandas de reflectância para análise.
+
+Para execução local, `python3` deve estar no PATH:
+
+```sh
+python3 -m pip install -r gee/requirements.txt
+python3 -m unittest discover -s gee -p 'test_landsat.py' -v
+npm test -- --runInBand src/gee
+```
+
+O Dockerfile instala NumPy, Rasterio/GDAL e Pillow pelos pacotes nativos do
+Alpine. A consulta permite até 64 cenas e 3 milhões de pixels, no máximo
+10.000 pixels por dimensão, GeoTIFF de até 32 MB e execução de até 10 minutos.
+Áreas sem pixels válidos retornam erro com sugestão de escolher outro mês.
+As cenas utilizadas são registradas nos metadados do GeoTIFF. Não há cache
+persistente; processamento e tráfego utilizam a infraestrutura da aplicação.
+
 ### E2E database safety
 
 The `npm run test:e2e` runner refuses unsafe databases by design.

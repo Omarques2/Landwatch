@@ -14,8 +14,12 @@ export type GeeResult =
       previewDimensions?: number;
       imageCount: number;
       format: string;
-      script: "BaicarImagem";
+      script: "BaicarImagem" | "Landsat";
       sourceRevision: string;
+      acquisitionDates?: string[];
+      sensors?: string[];
+      validPixelPercent?: number;
+      resolutionMeters?: number;
     }
   | {
       areaM2: number;
@@ -35,7 +39,7 @@ export async function runGeeCarAnalysis(
   farmId: string | null,
   startDate: string,
   endDate: string,
-  operation: "image" | "deforestation",
+  operation: "image" | "landsat" | "deforestation",
   onProgress?: (progress: GeeProgress) => void,
   signal?: AbortSignal,
 ): Promise<GeeResult> {

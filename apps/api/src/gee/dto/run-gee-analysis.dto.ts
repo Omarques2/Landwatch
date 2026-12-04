@@ -1,8 +1,8 @@
 import { IsDateString, IsIn, IsOptional, IsUUID } from 'class-validator';
 
 export class RunGeeAnalysisDto {
-  @IsIn(['image', 'deforestation'])
-  operation!: 'image' | 'deforestation';
+  @IsIn(['image', 'landsat', 'deforestation'])
+  operation!: 'image' | 'landsat' | 'deforestation';
 
   @IsOptional()
   @IsUUID()

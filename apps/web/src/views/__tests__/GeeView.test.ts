@@ -322,4 +322,53 @@ describe("GeeView", () => {
     wrapper.unmount();
     expect(signals[1]!.aborted).toBe(true);
   });
+
+  it("generates and compares historical Landsat months with independent Sentinel dates and results", async () => {
+    vi.mocked(runGeeCarAnalysis).mockImplementation(async (_file, _farm, start) => ({
+      script: "Landsat",
+      downloadUrl: "data:image/tiff;base64,AAAA",
+      previewUrl: `data:image/png;base64,${start}`,
+      previewDimensions: 1000,
+      imageCount: 2,
+      format: "GeoTIFF",
+      sourceRevision: "inpe-v1",
+      acquisitionDates: [`${start.slice(0, 7)}-15`, `${start.slice(0, 7)}-31`],
+      sensors: ["Landsat 5"],
+      resolutionMeters: 30,
+      validPixelPercent: 97.5,
+    }));
+    const wrapper = mount(GeeView);
+    const sentinelYear = wrapper.find<HTMLSelectElement>("#gee-year").element.value;
+    await button(wrapper, "Imagem Landsat").trigger("click");
+    expect(wrapper.find<HTMLSelectElement>("#gee-year").element.value).toBe("2010");
+    expect(
+      wrapper
+        .find("#gee-year")
+        .findAll("option")
+        .map((option) => option.text()),
+    ).toContain("1985");
+    await uploadArea(wrapper);
+    await button(wrapper, "Adicionar data para comparar").trigger("click");
+    await button(wrapper, "Gerar imagens").trigger("click");
+    await flushPromises();
+    expect(vi.mocked(runGeeCarAnalysis).mock.calls.map((call) => call.slice(2, 5))).toEqual([
+      ["2009-07-01", "2009-08-01", "landsat"],
+      ["2010-07-01", "2010-08-01", "landsat"],
+    ]);
+    expect(wrapper.find('[data-testid="gee-progress"]').text()).toContain("Gerando a visualização e o download");
+    expect(wrapper.text()).toContain("Landsat · julho de 2010");
+    expect(wrapper.find('[data-testid="landsat-metadata"]').text()).toContain("97,5% da área");
+    expect(wrapper.text()).toContain("15/07/2010, 31/07/2010");
+    expect(wrapper.findAll("button").filter((candidate) => candidate.text() === "Baixar GeoTIFF")).toHaveLength(2);
+    for (const image of wrapper.findAll("img")) await image.trigger("load");
+    expect(wrapper.find('[data-testid="gee-progress"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="gee-interpretation"]').text()).toContain("30 m");
+    await button(wrapper, "Imagem Sentinel-2").trigger("click");
+    expect(wrapper.find<HTMLSelectElement>("#gee-year").element.value).toBe(sentinelYear);
+    expect(wrapper.text()).not.toContain("Baixar GeoTIFF");
+    await button(wrapper, "Imagem Landsat").trigger("click");
+    expect(wrapper.findAll("img")).toHaveLength(2);
+    expect(wrapper.find<HTMLSelectElement>("#gee-year").element.value).toBe("2010");
+    wrapper.unmount();
+  });
 });

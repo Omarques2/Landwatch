@@ -292,7 +292,7 @@ const pageSubtitle = computed(() => {
   if (activeKey.value === "tier") return "Controle de tier e abates";
   if (activeKey.value === "new-analysis") return "Selecione o CAR e rode a análise";
   if (activeKey.value === "car-search") return "Busque CARs por coordenada";
-  if (activeKey.value === "gee") return "Imagem Sentinel-2 e mudanças na vegetação";
+  if (activeKey.value === "gee") return "Imagens Sentinel-2, Landsat e mudanças na vegetação";
   return "LandWatch";
 });
 

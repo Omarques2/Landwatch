@@ -11,6 +11,10 @@ type GeeImageResult = {
   format: string;
   script: string;
   sourceRevision: string;
+  acquisitionDates?: string[];
+  sensors?: string[];
+  validPixelPercent?: number;
+  resolutionMeters?: number;
 };
 type GeeBackendResult = {
   areaM2: number;
@@ -44,7 +48,7 @@ export class GeeService {
     input: {
       startDate: string;
       endDate: string;
-      operation: 'image' | 'deforestation';
+      operation: 'image' | 'landsat' | 'deforestation';
     },
     onProgress?: (progress: GeeProgress) => void,
     signal?: AbortSignal,
@@ -57,11 +61,26 @@ export class GeeService {
     });
 
     return new Promise((resolve, reject) => {
-      const script = join(__dirname, '..', '..', 'gee', 'run_image.cjs');
-      const child = spawn(process.execPath, [script], {
+      const landsat = input.operation === 'landsat';
+      const script = join(
+        __dirname,
+        '..',
+        '..',
+        'gee',
+        landsat ? 'landsat.py' : 'run_image.cjs',
+      );
+      const child = spawn(landsat ? 'python3' : process.execPath, [script], {
         env: process.env,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
+      // Public raster reads must not leave a worker running indefinitely.
+      let timedOut = false;
+      const timeout = landsat
+        ? setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGKILL');
+          }, 10 * 60_000)
+        : undefined;
       const abort = () => child.kill();
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) child.kill();
@@ -88,15 +107,19 @@ export class GeeService {
       });
       child.stdin.on('error', () => undefined);
       child.on('error', (error) => {
+        clearTimeout(timeout);
         signal?.removeEventListener('abort', abort);
         reject(
           new InternalServerErrorException({
-            code: 'GEE_CONNECTOR_UNAVAILABLE',
+            code: landsat
+              ? 'LANDSAT_CONNECTOR_UNAVAILABLE'
+              : 'GEE_CONNECTOR_UNAVAILABLE',
             message: error.message,
           }),
         );
       });
       child.on('close', (code) => {
+        clearTimeout(timeout);
         signal?.removeEventListener('abort', abort);
         if (stderrBuffer) consumeLine(stderrBuffer);
         if (code === 0) {
@@ -105,9 +128,10 @@ export class GeeService {
           } catch {
             reject(
               new InternalServerErrorException({
-                code: 'GEE_INVALID_RESPONSE',
-                message:
-                  'O conector Earth Engine retornou uma resposta inválida.',
+                code: landsat
+                  ? 'LANDSAT_INVALID_RESPONSE'
+                  : 'GEE_INVALID_RESPONSE',
+                message: `O conector ${landsat ? 'Landsat' : 'Earth Engine'} retornou uma resposta inválida.`,
               }),
             );
           }
@@ -115,9 +139,11 @@ export class GeeService {
         }
         reject(
           new InternalServerErrorException({
-            code: 'GEE_ANALYSIS_FAILED',
-            message:
-              stderr.trim() || 'Falha ao executar a análise no Earth Engine.',
+            code: landsat ? 'LANDSAT_ANALYSIS_FAILED' : 'GEE_ANALYSIS_FAILED',
+            message: timedOut
+              ? 'A consulta Landsat excedeu 10 minutos. Tente outro mês ou uma área menor.'
+              : stderr.trim() ||
+                `Falha ao executar a análise ${landsat ? 'Landsat' : 'no Earth Engine'}.`,
           }),
         );
       });

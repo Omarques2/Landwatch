@@ -54,4 +54,30 @@ describe('GEE sensor date limits', () => {
       BadRequestException,
     );
   });
+
+  it('accepts historical Landsat months and the current partial month', () => {
+    for (const [startDate, endDate] of [
+      ['2010-07-01', '2010-08-01'],
+      ['1985-01-01', '1985-02-01'],
+      ['2026-10-01', '2026-11-01'],
+    ]) {
+      const dates = { operation: 'landsat' as const, startDate, endDate };
+      expect(assertGeeDates(dates, today)).toEqual(dates);
+    }
+  });
+
+  it.each([
+    ['1984-12-01', '1985-01-01'],
+    ['2010-07-02', '2010-08-01'],
+    ['2010-07-01', '2010-09-01'],
+    ['2010-07-01', '2010-07-31'],
+    ['2026-11-01', '2026-12-01'],
+  ])(
+    'rejects unsupported Landsat intervals: %s to %s',
+    (startDate, endDate) => {
+      expect(() =>
+        assertGeeDates({ operation: 'landsat', startDate, endDate }, today),
+      ).toThrow(BadRequestException);
+    },
+  );
 });

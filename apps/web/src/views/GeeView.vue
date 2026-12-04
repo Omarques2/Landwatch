@@ -24,9 +24,14 @@
         <section class="space-y-2">
           <h2 class="text-sm font-semibold">{{ isVegetation ? "2. Período" : "2. Data" }}</h2>
           <div v-if="!isVegetation" class="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <GeeMonthPicker v-model="imageMonth" :max="today.slice(0, 7)" :min-year="2017" />
+            <GeeMonthPicker v-model="imageMonth" :max="today.slice(0, 7)" :min-year="imageMinYear" />
             <div v-if="compareMonth" class="flex items-center gap-1">
-              <GeeMonthPicker id="gee-compare" v-model="compareMonth" :max="today.slice(0, 7)" :min-year="2017" />
+              <GeeMonthPicker
+                id="gee-compare"
+                v-model="compareMonth"
+                :max="today.slice(0, 7)"
+                :min-year="imageMinYear"
+              />
               <UiButton variant="ghost" size="icon" aria-label="Remover segunda data" @click="compareMonth = ''">
                 <X class="h-4 w-4" />
               </UiButton>
@@ -159,42 +164,51 @@
           <GeeCompareViewer
             v-if="imageResults.length === 2"
             :before-url="imageResults[0]!.result.previewUrl"
-            :before-title="`Sentinel-2 · ${imageResults[0]!.run.title}`"
-            :before-caption="`Mediana de ${imageResults[0]!.result.imageCount} imagens do mês`"
+            :before-title="`${imageLabel} · ${imageResults[0]!.run.title}`"
+            :before-caption="imageCaption(imageResults[0]!.result)"
             :base-url="imageResults[1]!.result.previewUrl"
-            :after-title="`Sentinel-2 · ${imageResults[1]!.run.title}`"
-            :after-caption="`Mediana de ${imageResults[1]!.result.imageCount} imagens do mês`"
+            :after-title="`${imageLabel} · ${imageResults[1]!.run.title}`"
+            :after-caption="imageCaption(imageResults[1]!.result)"
             @settled="onPreviewSettled"
           >
             <template #before-actions>
               <GeeDownloadButton
                 :url="imageResults[0]!.result.downloadUrl"
-                :file-name="`sentinel2_${imageResults[0]!.run.start.slice(0, 7)}.tif`"
+                :file-name="`${imageFilePrefix}_${imageResults[0]!.run.start.slice(0, 7)}.tif`"
               />
             </template>
             <template #after-actions>
               <GeeDownloadButton
                 :url="imageResults[1]!.result.downloadUrl"
-                :file-name="`sentinel2_${imageResults[1]!.run.start.slice(0, 7)}.tif`"
+                :file-name="`${imageFilePrefix}_${imageResults[1]!.run.start.slice(0, 7)}.tif`"
               />
             </template>
           </GeeCompareViewer>
           <GeeCompareViewer
             v-else
             :base-url="imageResults[0]!.result.previewUrl"
-            :after-title="`Sentinel-2 · ${imageResults[0]!.run.title}`"
-            :after-caption="`Mediana de ${imageResults[0]!.result.imageCount} imagens do mês`"
+            :after-title="`${imageLabel} · ${imageResults[0]!.run.title}`"
+            :after-caption="imageCaption(imageResults[0]!.result)"
             @settled="onPreviewSettled"
           >
             <template #after-actions>
               <GeeDownloadButton
                 :url="imageResults[0]!.result.downloadUrl"
-                :file-name="`sentinel2_${imageResults[0]!.run.start.slice(0, 7)}.tif`"
+                :file-name="`${imageFilePrefix}_${imageResults[0]!.run.start.slice(0, 7)}.tif`"
               />
             </template>
           </GeeCompareViewer>
-          <p v-if="!loading && durations.image" class="text-right text-xs text-muted-foreground">
-            Tempo: {{ formatElapsed(durations.image) }}
+          <div v-if="isLandsat" class="space-y-1 text-xs text-muted-foreground" data-testid="landsat-metadata">
+            <p>Fonte: INPE / USGS · Landsat Collection 2 · Resolução de 30 m</p>
+            <p v-for="entry in imageResults" :key="entry.run.start">
+              <span class="font-medium first-letter:uppercase">{{ entry.run.title }}:</span>
+              {{ entry.result.sensors?.join(", ") }} ·
+              {{ entry.result.validPixelPercent?.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) }}% da área com
+              pixels válidos. Cenas de {{ entry.result.acquisitionDates?.map(formatDate).join(", ") }}.
+            </p>
+          </div>
+          <p v-if="!loading && durations[operation]" class="text-right text-xs text-muted-foreground">
+            Tempo: {{ formatElapsed(durations[operation]) }}
           </p>
         </div>
 
@@ -268,6 +282,18 @@
               garante ausência de mudança.
             </li>
           </ul>
+          <ul v-else-if="isLandsat" class="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
+            <li>
+              Cada imagem é a mediana, pixel a pixel, das cenas Landsat do mês com menos de 20% de nuvens, após remover
+              nuvens, sombras, neve e pixels inválidos. Não é a foto de um dia específico.
+            </li>
+            <li>
+              Áreas transparentes não possuem pixels válidos naquele mês. Tente outro mês para obter mais cobertura.
+            </li>
+            <li>A resolução é de 30 m; ampliar a imagem não acrescenta detalhes.</li>
+            <li>O download é um GeoTIFF RGB georreferenciado, com as mesmas cores da prévia.</li>
+            <li>A área é limitada a 3 milhões de pixels e 10.000 pixels por dimensão, mantendo a resolução de 30 m.</li>
+          </ul>
           <ul v-else class="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
             <li>
               Cada imagem é a mediana, pixel a pixel, das cenas Sentinel-2 do mês com menos de 20% de nuvens, depois de
@@ -308,8 +334,8 @@ import {
 } from "@/components/gee/gee-dates";
 import { runGeeCarAnalysis, type GeeResult, type GeeProgress } from "@/api/gee";
 
-type Operation = "image" | "deforestation";
-// One API request. Sentinel-2 may run two (one per month) in parallel; vegetation always runs one.
+type Operation = "image" | "landsat" | "deforestation";
+// Image tabs may run two requests (one per month); vegetation always runs one.
 type Run = {
   title: string;
   start: string;
@@ -320,6 +346,7 @@ type Run = {
 };
 const tabs = [
   { key: "image", label: "Imagem Sentinel-2" },
+  { key: "landsat", label: "Imagem Landsat" },
   { key: "deforestation", label: "Mudança de vegetação" },
 ];
 // Front-end labels for the stages the API streams; unknown stages keep the first step active.
@@ -329,6 +356,11 @@ const STEPS: Record<Operation, { label: string; stages: string[]; counts?: boole
     { label: "Buscando imagens Sentinel-2", stages: ["searching"], counts: true },
     { label: "Preparando o download", stages: ["preparing"] },
     { label: "Gerando a visualização", stages: ["rendering"] },
+  ],
+  landsat: [
+    { label: "Buscando imagens Landsat no INPE", stages: ["starting", "searching"], counts: true },
+    { label: "Preparando a composição mensal", stages: ["preparing"], counts: true },
+    { label: "Gerando a visualização e o download", stages: ["rendering"] },
   ],
   deforestation: [
     { label: "Conectando ao Earth Engine", stages: ["starting", "connecting", "script"] },
@@ -342,17 +374,36 @@ const file = ref<File | null>(null);
 const farm = ref<GeeFarm | null>(null);
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 // Sentinel-2 uses one calendar month, as the original script does: first day to first day of the next month.
-const imageMonth = ref(shiftDays(`${today.slice(0, 7)}-01`, -1).slice(0, 7));
-const compareMonth = ref("");
+const imagePeriods = reactive({
+  image: { month: shiftDays(`${today.slice(0, 7)}-01`, -1).slice(0, 7), compare: "" },
+  landsat: { month: "2010-07", compare: "" },
+});
 const vegetationStartDate = ref("2010-06-01");
 const vegetationEndDate = ref("2025-01-01");
 const operation = ref<Operation>("image");
 const isVegetation = computed(() => operation.value === "deforestation");
+const isLandsat = computed(() => operation.value === "landsat");
+const imageOperation = computed(() => (isLandsat.value ? "landsat" : "image"));
+const imageMonth = computed({
+  get: () => imagePeriods[imageOperation.value].month,
+  set: (value: string) => {
+    imagePeriods[imageOperation.value].month = value;
+  },
+});
+const compareMonth = computed({
+  get: () => imagePeriods[imageOperation.value].compare,
+  set: (value: string) => {
+    imagePeriods[imageOperation.value].compare = value;
+  },
+});
+const imageMinYear = computed(() => (isLandsat.value ? 1985 : 2017));
+const imageLabel = computed(() => (isLandsat.value ? "Landsat" : "Sentinel-2"));
+const imageFilePrefix = computed(() => (isLandsat.value ? "landsat" : "sentinel2"));
 const loading = ref(false);
 const requesting = ref(false);
 const cancelled = ref(false);
-const runs = reactive<Record<Operation, Run[]>>({ image: [], deforestation: [] });
-const durations = reactive<Record<Operation, number>>({ image: 0, deforestation: 0 });
+const runs = reactive<Record<Operation, Run[]>>({ image: [], landsat: [], deforestation: [] });
+const durations = reactive<Record<Operation, number>>({ image: 0, landsat: 0, deforestation: 0 });
 const currentRuns = computed(() => runs[operation.value]);
 const result = computed(() => {
   const data = runs.deforestation[0]?.result;
@@ -360,8 +411,8 @@ const result = computed(() => {
 });
 // Runs are created oldest month first, so index 0 is the left ("antes") image.
 const imageResults = computed(() =>
-  runs.image.flatMap((entry) =>
-    entry.result?.script === "BaicarImagem" ? [{ run: entry, result: entry.result }] : [],
+  runs[imageOperation.value].flatMap((entry) =>
+    entry.result && entry.result.script !== "Backend" ? [{ run: entry, result: entry.result }] : [],
   ),
 );
 const hasResult = computed(() => (isVegetation.value ? !!result.value : imageResults.value.length > 0));
@@ -389,6 +440,9 @@ function countsLabel({ beforeCount, afterCount, imageCount }: GeeProgress) {
   if (beforeCount !== undefined) return `Landsat 5: ${beforeCount} imagens · Landsat 8: ${afterCount} imagens`;
   return imageCount !== undefined ? `${imageCount} imagens encontradas` : "";
 }
+function imageCaption(image: Exclude<GeeResult, { script: "Backend" }>) {
+  return `Mediana de ${image.imageCount} imagens do mês`;
+}
 function monthLabel(month: string) {
   return new Date(`${month}-01T00:00:00Z`).toLocaleDateString("pt-BR", {
     month: "long",
@@ -400,7 +454,7 @@ function formatElapsed(seconds: number) {
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 function addCompareMonth() {
-  compareMonth.value = `${Math.max(Number(imageMonth.value.slice(0, 4)) - 1, 2017)}${imageMonth.value.slice(4)}`;
+  compareMonth.value = `${Math.max(Number(imageMonth.value.slice(0, 4)) - 1, imageMinYear.value)}${imageMonth.value.slice(4)}`;
 }
 function finish() {
   elapsed.value = Math.floor((Date.now() - startedAt) / 1000);
@@ -441,6 +495,7 @@ watch(operation, () => {
 });
 watch([file, farm], () => {
   runs.image = [];
+  runs.landsat = [];
   runs.deforestation = [];
   cancelled.value = false;
 });
@@ -489,7 +544,7 @@ async function run() {
     error: "",
   });
   runs[op] =
-    op === "image"
+    op !== "deforestation"
       ? [imageMonth.value, compareMonth.value]
           .filter(Boolean)
           .sort()

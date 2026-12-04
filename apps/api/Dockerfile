@@ -56,6 +56,8 @@ COPY gta-extractor /app/gta-extractor
 
 # Earth Engine adapter (credentials are injected at runtime; never copy keys).
 COPY gee /app/gee
+# Native GDAL/rasterio packages avoid compiling geospatial libraries on Alpine.
+RUN apk add --no-cache py3-numpy py3-rasterio py3-pillow
 
 USER node
 EXPOSE 3001

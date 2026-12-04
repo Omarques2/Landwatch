@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 
 type GeeDates = {
-  operation: 'image' | 'deforestation';
+  operation: 'image' | 'landsat' | 'deforestation';
   startDate: string;
   endDate: string;
 };
@@ -31,6 +31,19 @@ export function assertGeeDates(
     reject(
       'Informe datas válidas; a data inicial deve ser anterior à data final.',
     );
+  }
+  if (dates.operation === 'landsat') {
+    const nextMonth = new Date(`${dates.startDate}T00:00:00Z`);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    if (
+      dates.startDate < '1985-01-01' ||
+      dates.startDate > today ||
+      !dates.startDate.endsWith('-01') ||
+      dates.endDate !== nextMonth.toISOString().slice(0, 10)
+    ) {
+      reject('Escolha um mês entre janeiro de 1985 e o mês atual.');
+    }
+    return { ...dates };
   }
   if (dates.operation !== 'deforestation') return { ...dates };
   if (dates.startDate < '1984-03-16' || dates.endDate > today) {
