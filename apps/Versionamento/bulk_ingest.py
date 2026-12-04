@@ -1,4 +1,5 @@
 import argparse
+import codecs
 import csv
 import datetime as dt
 import json
@@ -12,6 +13,7 @@ from hashlib import sha1
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import shutil
+import struct
 
 import psycopg2
 from dotenv import load_dotenv
@@ -613,12 +615,64 @@ def _normalize_ogr_encoding(value: str) -> str:
     return aliases.get(normalized, value.strip().strip('"').strip("'"))
 
 
+DBF_SNIFF_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _find_shp_sidecar(shp_path: Path, ext: str) -> Optional[Path]:
+    """Sidecar lookup ignoring extension case (e.g. IBGE ships ``.CPG``)."""
+    exact = shp_path.with_suffix(ext)
+    if exact.is_file():
+        return exact
+    try:
+        for candidate in shp_path.parent.iterdir():
+            if (
+                candidate.stem == shp_path.stem
+                and candidate.suffix.lower() == ext.lower()
+                and candidate.is_file()
+            ):
+                return candidate
+    except OSError:
+        return None
+    return None
+
+
+def _dbf_records_look_utf8(dbf_path: Path) -> bool:
+    """True when the DBF record bytes contain non-ASCII and decode as strict UTF-8."""
+    try:
+        with dbf_path.open("rb") as f:
+            header = f.read(32)
+            if len(header) < 32:
+                return False
+            n_records, header_len, record_len = struct.unpack("<IHH", header[4:12])
+            if header_len < 32 or record_len <= 0 or n_records <= 0:
+                return False
+            f.seek(header_len)
+            total = min(n_records * record_len, DBF_SNIFF_MAX_BYTES)
+            total -= total % record_len
+            chunk_size = max(record_len, (1024 * 1024 // record_len) * record_len)
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
+            saw_non_ascii = False
+            remaining = total
+            while remaining > 0:
+                chunk = f.read(min(chunk_size, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                if not saw_non_ascii and not chunk.isascii():
+                    saw_non_ascii = True
+                decoder.decode(chunk, final=False)
+            decoder.decode(b"", final=True)
+            return saw_non_ascii
+    except (OSError, struct.error, UnicodeDecodeError):
+        return False
+
+
 def detect_shp_encoding(
     shp_path: Path,
     preferred_encoding: Optional[str] = None,
 ) -> Tuple[Optional[str], str]:
-    cpg_path = shp_path.with_suffix(".cpg")
-    if cpg_path.exists():
+    cpg_path = _find_shp_sidecar(shp_path, ".cpg")
+    if cpg_path is not None:
         raw = cpg_path.read_bytes()
         parsed = None
         for enc in ("utf-8-sig", "latin1"):
@@ -636,6 +690,9 @@ def detect_shp_encoding(
     if preferred_encoding:
         normalized = _normalize_ogr_encoding(preferred_encoding)
         return normalized, f"preferred:{normalized}"
+    dbf_path = _find_shp_sidecar(shp_path, ".dbf")
+    if dbf_path is not None and _dbf_records_look_utf8(dbf_path):
+        return "UTF-8", f"dbf-sniff:{dbf_path.name}"
     if OGR2OGR_ENCODING:
         return _normalize_ogr_encoding(OGR2OGR_ENCODING), "env:LANDWATCH_OGR2OGR_ENCODING"
     return None, "auto"
