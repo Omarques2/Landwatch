@@ -7,6 +7,8 @@ DROP FUNCTION IF EXISTS landwatch.fn_intersections_asof_simple(text, date);
 DROP FUNCTION IF EXISTS landwatch.fn_intersections_current_area(text);
 DROP FUNCTION IF EXISTS landwatch.fn_intersections_asof_area(text, date);
 DROP FUNCTION IF EXISTS landwatch.fn_intersections_asof_area_legacy(text, date);
+DROP FUNCTION IF EXISTS landwatch.fn_intersections_current_area_geom(geometry);
+DROP FUNCTION IF EXISTS landwatch.fn_intersections_asof_area_geom(geometry, date);
 
 -- Cache de feicoes ativas (necessario para funcoes "current")
 CREATE TABLE IF NOT EXISTS landwatch.mv_feature_geom_active (
@@ -795,7 +797,7 @@ AS $$
     AND f.feature_key = p_cod_imovel;
 $$;
 
-CREATE OR REPLACE FUNCTION landwatch.fn_intersections_current_simple(p_cod_imovel text)
+CREATE OR REPLACE FUNCTION landwatch.fn_intersections_current_simple(p_cod_imovel text, p_dataset_ids bigint[] DEFAULT NULL)
 RETURNS TABLE (
   category_code text,
   dataset_code text,
@@ -853,6 +855,7 @@ AS $$
   JOIN landwatch.lw_category c ON c.category_id = d.category_id
   JOIN landwatch.lw_dataset_version v ON v.version_id = a.version_id
   WHERE c.code NOT IN ('SICAR', 'DETER')
+    AND (p_dataset_ids IS NULL OR a.dataset_id = ANY(p_dataset_ids))
     AND a.geom && s.sicar_geom
     AND ST_Intersects(s.sicar_geom, a.geom)
   ORDER BY dataset_code, feature_id;
@@ -927,7 +930,7 @@ AS $$
   ORDER BY dataset_code, feature_id;
 $$;
 
-CREATE OR REPLACE FUNCTION landwatch.fn_intersections_current_area(p_cod_imovel text)
+CREATE OR REPLACE FUNCTION landwatch.fn_intersections_current_area(p_cod_imovel text, p_dataset_ids bigint[] DEFAULT NULL)
 RETURNS TABLE (
   category_code text,
   dataset_code text,
@@ -1001,12 +1004,13 @@ AS $$
   JOIN landwatch.lw_category c ON c.category_id = d.category_id
   JOIN landwatch.lw_dataset_version v ON v.version_id = a.version_id
   WHERE c.code NOT IN ('SICAR', 'DETER')
+    AND (p_dataset_ids IS NULL OR a.dataset_id = ANY(p_dataset_ids))
     AND a.geom && s.sicar_geom
     AND ST_Intersects(s.sicar_geom, a.geom)
   ORDER BY dataset_code, feature_id;
 $$;
 
-CREATE OR REPLACE FUNCTION landwatch.fn_intersections_current_area_geom(p_subject geometry)
+CREATE OR REPLACE FUNCTION landwatch.fn_intersections_current_area_geom(p_subject geometry, p_dataset_ids bigint[] DEFAULT NULL)
 RETURNS TABLE (
   category_code text,
   dataset_code text,
@@ -1054,6 +1058,7 @@ AS $$
   JOIN landwatch.lw_category c ON c.category_id = d.category_id
   JOIN landwatch.lw_dataset_version v ON v.version_id = a.version_id
   WHERE c.code NOT IN ('SICAR', 'DETER')
+    AND (p_dataset_ids IS NULL OR a.dataset_id = ANY(p_dataset_ids))
     AND a.geom && s.geom
     AND ST_Intersects(s.geom, a.geom)
   ORDER BY dataset_code, feature_id;
@@ -1061,7 +1066,8 @@ $$;
 
 CREATE OR REPLACE FUNCTION landwatch.fn_intersections_asof_area_geom(
   p_subject geometry,
-  p_as_of_date date
+  p_as_of_date date,
+  p_dataset_ids bigint[] DEFAULT NULL
 )
 RETURNS TABLE (
   category_code text,
@@ -1121,6 +1127,7 @@ AS $$
     JOIN landwatch.lw_category c ON c.category_id = d.category_id
     JOIN landwatch.lw_dataset_version v ON v.version_id = h.version_id
     WHERE c.code NOT IN ('SICAR', 'DETER')
+      AND (p_dataset_ids IS NULL OR h.dataset_id = ANY(p_dataset_ids))
       AND g.geom && s.geom
       AND ST_Intersects(s.geom, g.geom)
   ) candidates
@@ -1131,7 +1138,7 @@ AS $$
   ORDER BY dataset_code, feature_id;
 $$;
 
-CREATE OR REPLACE FUNCTION landwatch.fn_intersections_asof_area_legacy(p_cod_imovel text, p_as_of_date date)
+CREATE OR REPLACE FUNCTION landwatch.fn_intersections_asof_area_legacy(p_cod_imovel text, p_as_of_date date, p_dataset_ids bigint[] DEFAULT NULL)
 RETURNS TABLE (
   category_code text,
   dataset_code text,
@@ -1211,12 +1218,13 @@ AS $$
   JOIN landwatch.lw_category c ON c.category_id = d.category_id
   JOIN landwatch.lw_dataset_version v ON v.version_id = h.version_id
   WHERE c.code NOT IN ('SICAR', 'DETER')
+    AND (p_dataset_ids IS NULL OR h.dataset_id = ANY(p_dataset_ids))
     AND g.geom && s.sicar_geom
     AND ST_Intersects(s.sicar_geom, g.geom)
   ORDER BY dataset_code, feature_id;
 $$;
 
-CREATE OR REPLACE FUNCTION landwatch.fn_intersections_asof_area(p_cod_imovel text, p_as_of_date date)
+CREATE OR REPLACE FUNCTION landwatch.fn_intersections_asof_area(p_cod_imovel text, p_as_of_date date, p_dataset_ids bigint[] DEFAULT NULL)
 RETURNS TABLE (
   category_code text,
   dataset_code text,
@@ -1313,6 +1321,7 @@ AS $$
     JOIN landwatch.lw_category c ON c.category_id = d.category_id
     JOIN landwatch.lw_dataset_version v ON v.version_id = h.version_id
     WHERE c.code NOT IN ('SICAR', 'DETER')
+      AND (p_dataset_ids IS NULL OR h.dataset_id = ANY(p_dataset_ids))
       AND g.geom && s.sicar_geom
       AND ST_Intersects(s.sicar_geom, g.geom)
   ) candidates
