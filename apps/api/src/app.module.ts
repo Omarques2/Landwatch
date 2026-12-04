@@ -8,6 +8,7 @@ import { AuthModule } from './auth/auth.module';
 import { GlobalAuthGuard } from './auth/global-auth.guard';
 import { UsersModule } from './users/users.module';
 import { AdminApiKeysModule } from './admin-api-keys/admin-api-keys.module';
+import { AnalysisCategoriesModule } from './analysis-categories/analysis-categories.module';
 import { FarmsModule } from './farms/farms.module';
 import { CarsModule } from './cars/cars.module';
 import { AnalysesModule } from './analyses/analyses.module';
@@ -34,6 +35,7 @@ import { GeeModule } from './gee/gee.module';
     AuthModule,
     UsersModule,
     AdminApiKeysModule,
+    AnalysisCategoriesModule,
     FarmsModule,
     CarsModule,
     AnalysesModule,
