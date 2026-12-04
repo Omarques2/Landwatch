@@ -1,2 +1,2 @@
-export const ANALYSIS_CACHE_VERSION = 22;
+export const ANALYSIS_CACHE_VERSION = 23;
 export const ANALYSIS_VECTOR_TILE_VERSION = 2;

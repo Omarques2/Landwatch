@@ -32,6 +32,11 @@ import {
   type AnalysisOverlapSummary,
 } from './analysis-overlap.service';
 
+type BiomaSubject =
+  | { kind: 'car'; carKey: string }
+  | { kind: 'radius'; lat: number; lng: number; radiusM: number }
+  | { kind: 'geometry'; analysisId: string };
+
 type DatasetRow = {
   dataset_code: string;
   category_code: string;
@@ -272,6 +277,7 @@ export class AnalysisDetailService {
     const analysisDocs = this.normalizeAnalysisDocs(analysis.analysisDocs);
     const isRadius = analysis.subjectType === 'RADIUS';
     const isGeometry = analysis.subjectType === 'GEOMETRY';
+    const biomaSubject = this.buildBiomaSubject(analysis);
 
     const [
       sicarCoordinates,
@@ -290,9 +296,9 @@ export class AnalysisDetailService {
             analysis.carKey ?? '',
             analysisDate,
           ),
-      isRadius || isGeometry
-        ? Promise.resolve([])
-        : this.fetchBiomas(schema, analysis.carKey ?? '', analysisDate),
+      biomaSubject
+        ? this.fetchBiomas(schema, biomaSubject, analysisDate)
+        : Promise.resolve([]),
       isRadius || isGeometry || !analysis.carKey
         ? Promise.resolve({ municipio: null, uf: null, status: null })
         : this.fetchSicarMeta(
@@ -1926,24 +1932,85 @@ export class AnalysisDetailService {
     return { lat: coord.lat, lng: coord.lng };
   }
 
+  // Biome is shown for every subject type: the CAR geometry as of the
+  // analysis date, the radius circle, or the uploaded subject geometry.
+  private buildBiomaSubject(analysis: {
+    id: string;
+    subjectType?: string | null;
+    carKey?: string | null;
+    radiusCenterLat?: unknown;
+    radiusCenterLng?: unknown;
+    radiusM?: number | null;
+  }): BiomaSubject | null {
+    if (analysis.subjectType === 'GEOMETRY') {
+      return { kind: 'geometry', analysisId: analysis.id };
+    }
+    if (analysis.subjectType === 'RADIUS') {
+      const lat =
+        analysis.radiusCenterLat != null
+          ? Number(analysis.radiusCenterLat)
+          : NaN;
+      const lng =
+        analysis.radiusCenterLng != null
+          ? Number(analysis.radiusCenterLng)
+          : NaN;
+      const radiusM = analysis.radiusM ?? 0;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || radiusM <= 0) {
+        return null;
+      }
+      return { kind: 'radius', lat, lng, radiusM };
+    }
+    return { kind: 'car', carKey: analysis.carKey ?? '' };
+  }
+
+  // Subject geometry in SIRGAS 2000 (4674), the landwatch dataset SRID, built
+  // the same way the runner/overlap services build it.
+  private buildBiomaSubjectSql(
+    schema: string,
+    subject: BiomaSubject,
+    analysisDate: string,
+  ): Prisma.Sql {
+    if (subject.kind === 'radius') {
+      return Prisma.sql`
+        SELECT ST_Transform(
+          ST_Buffer(
+            ST_SetSRID(ST_MakePoint(${subject.lng}, ${subject.lat}), 4326)::geography,
+            ${subject.radiusM}
+          )::geometry,
+          4674
+        ) AS geom
+      `;
+    }
+    if (subject.kind === 'geometry') {
+      return Prisma.sql`
+        SELECT ST_Transform(geom, 4674) AS geom
+        FROM "app"."analysis_subject_geometry"
+        WHERE analysis_id = ${subject.analysisId}::uuid
+        LIMIT 1
+      `;
+    }
+    const fn = Prisma.raw(`"${schema}"."fn_sicar_feature_asof"`);
+    return Prisma.sql`
+      SELECT geom
+      FROM ${fn}(${subject.carKey}, ${analysisDate}::date)
+      LIMIT 1
+    `;
+  }
+
   private async fetchBiomas(
     schema: string,
-    carKey: string,
+    subject: BiomaSubject,
     analysisDate: string,
   ): Promise<string[]> {
-    const fn = Prisma.raw(`"${schema}"."fn_sicar_feature_asof"`);
+    const subjectSql = this.buildBiomaSubjectSql(schema, subject, analysisDate);
     const rows = await this.prisma.$queryRaw<
       Array<{ code: string | null; label: string | null }>
     >(Prisma.sql`
-      WITH sicar AS (
-        SELECT geom
-        FROM ${fn}(${carKey}, ${analysisDate}::date)
-        LIMIT 1
-      )
+      WITH subject AS (${subjectSql})
       SELECT DISTINCT
         COALESCE(p.pack_json->>'Sigla', p.pack_json->>'sigla', p.pack_json->>'SIGLA') AS code,
         COALESCE(p.pack_json->>'Bioma', p.pack_json->>'bioma', p.pack_json->>'BIOMA') AS label
-      FROM sicar
+      FROM subject
       JOIN ${Prisma.raw(`"${schema}"."lw_feature_geom_hist"`)} g
         ON g.valid_from <= ${analysisDate}::date
        AND (g.valid_to IS NULL OR g.valid_to > ${analysisDate}::date)
@@ -1961,7 +2028,7 @@ export class AnalysisDetailService {
        AND (h.valid_to IS NULL OR h.valid_to > ${analysisDate}::date)
       JOIN ${Prisma.raw(`"${schema}"."lw_attr_pack"`)} p
         ON p.pack_id = h.pack_id
-      WHERE ST_Intersects(sicar.geom, s.geom)
+      WHERE ST_Intersects(subject.geom, s.geom)
     `);
     const values = (rows ?? [])
       .map((row) => (row.label ?? row.code ?? '').trim())

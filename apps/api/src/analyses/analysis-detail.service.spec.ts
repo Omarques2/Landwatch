@@ -1628,6 +1628,251 @@ describe('AnalysisDetailService', () => {
     });
   });
 
+  describe('biomas for every subject type', () => {
+    function stubDetailFetchers(service: AnalysisDetailService) {
+      jest.spyOn(service as any, 'fetchDatasets').mockResolvedValue([]);
+      jest
+        .spyOn(service as any, 'fetchJustificationCoverage')
+        .mockResolvedValue(new Map());
+      jest.spyOn(service as any, 'fetchIndigenaPhases').mockResolvedValue([]);
+      jest.spyOn(service as any, 'fetchUcsCategories').mockResolvedValue([]);
+      jest
+        .spyOn(service as any, 'fetchIndigenaPhaseHits')
+        .mockResolvedValue(new Set());
+      jest
+        .spyOn(service as any, 'fetchUcsCategoryHits')
+        .mockResolvedValue(new Set());
+    }
+
+    it('fetches biomas for a RADIUS analysis using the radius subject', async () => {
+      const prisma = makePrismaMock();
+      prisma.analysis.findUnique.mockResolvedValue({
+        id: 'analysis-radius-bioma',
+        carKey: null,
+        subjectType: 'RADIUS',
+        radiusCenterLat: '-15.7',
+        radiusCenterLng: '-47.9',
+        radiusM: 5000,
+        analysisDate: new Date('2026-01-31'),
+        analysisKind: AnalysisKind.STANDARD,
+        analysisDocs: [],
+        status: 'completed',
+        farm: null,
+        results: [],
+      });
+      const service = new AnalysisDetailService(
+        prisma as any,
+        { buildDocInfo: jest.fn() } as any,
+        () => now,
+      );
+      stubDetailFetchers(service);
+      const biomasSpy = jest
+        .spyOn(service as any, 'fetchBiomas')
+        .mockResolvedValue(['Cerrado']);
+
+      const detail = await service.getById('analysis-radius-bioma');
+
+      expect(biomasSpy).toHaveBeenCalledWith(
+        'landwatch',
+        { kind: 'radius', lat: -15.7, lng: -47.9, radiusM: 5000 },
+        '2026-01-31',
+      );
+      expect(detail.biomas).toEqual(['Cerrado']);
+    });
+
+    it('fetches biomas for a GEOMETRY analysis using the stored subject geometry', async () => {
+      const prisma = makePrismaMock();
+      prisma.analysis.findUnique.mockResolvedValue({
+        id: 'analysis-geometry-bioma',
+        carKey: null,
+        subjectType: 'GEOMETRY',
+        analysisDate: new Date('2026-01-31'),
+        analysisKind: AnalysisKind.STANDARD,
+        analysisDocs: [],
+        status: 'completed',
+        farm: null,
+        results: [],
+      });
+      const service = new AnalysisDetailService(
+        prisma as any,
+        { buildDocInfo: jest.fn() } as any,
+        () => now,
+      );
+      stubDetailFetchers(service);
+      jest
+        .spyOn(service as any, 'fetchSubjectGeometry')
+        .mockResolvedValue(null);
+      jest
+        .spyOn(service as any, 'fetchGeometryMetadata')
+        .mockResolvedValue({ center: null, municipalities: [] });
+      const biomasSpy = jest
+        .spyOn(service as any, 'fetchBiomas')
+        .mockResolvedValue(['Mata Atlântica', 'Cerrado']);
+
+      const detail = await service.getById('analysis-geometry-bioma');
+
+      expect(biomasSpy).toHaveBeenCalledWith(
+        'landwatch',
+        { kind: 'geometry', analysisId: 'analysis-geometry-bioma' },
+        '2026-01-31',
+      );
+      expect(detail.biomas).toEqual(['Mata Atlântica', 'Cerrado']);
+    });
+
+    it('keeps fetching biomas for CAR analyses by car key', async () => {
+      const prisma = makePrismaMock();
+      prisma.analysis.findUnique.mockResolvedValue({
+        id: 'analysis-car-bioma',
+        carKey: 'MT-123',
+        subjectType: 'CAR',
+        analysisDate: new Date('2026-01-31'),
+        analysisKind: AnalysisKind.STANDARD,
+        analysisDocs: [],
+        status: 'completed',
+        farm: null,
+        results: [],
+      });
+      const service = new AnalysisDetailService(
+        prisma as any,
+        { buildDocInfo: jest.fn() } as any,
+        () => now,
+      );
+      stubDetailFetchers(service);
+      jest
+        .spyOn(service as any, 'fetchSicarCoordinates')
+        .mockResolvedValue(null);
+      const biomasSpy = jest
+        .spyOn(service as any, 'fetchBiomas')
+        .mockResolvedValue(['Amazônia']);
+
+      const detail = await service.getById('analysis-car-bioma');
+
+      expect(biomasSpy).toHaveBeenCalledWith(
+        'landwatch',
+        { kind: 'car', carKey: 'MT-123' },
+        '2026-01-31',
+      );
+      expect(detail.biomas).toEqual(['Amazônia']);
+    });
+
+    function biomasQuery(prisma: ReturnType<typeof makePrismaMock>) {
+      const query = prisma.$queryRaw.mock.calls[0][0] as {
+        strings: string[];
+        values: unknown[];
+      };
+      return { text: query.strings.join('?'), values: query.values };
+    }
+
+    it('intersects BIOMAS with the buffered radius circle in SIRGAS 2000', async () => {
+      const prisma = makePrismaMock();
+      prisma.$queryRaw.mockResolvedValue([
+        { code: null, label: 'Cerrado' },
+        { code: null, label: ' Cerrado ' },
+        { code: 'AM', label: 'Amazônia' },
+      ]);
+      const service = new AnalysisDetailService(
+        prisma as any,
+        { buildDocInfo: jest.fn() } as any,
+        () => now,
+      );
+
+      const biomas = await (service as any).fetchBiomas(
+        'landwatch',
+        { kind: 'radius', lat: -15.7, lng: -47.9, radiusM: 5000 },
+        '2026-01-31',
+      );
+
+      expect(biomas).toEqual(['Cerrado', 'Amazônia']);
+      const { text, values } = biomasQuery(prisma);
+      expect(text).toContain('ST_Buffer');
+      expect(text).toContain('ST_MakePoint');
+      expect(text).toContain('4674');
+      expect(text).not.toContain('fn_sicar_feature_asof');
+      expect(text).toContain("c.code = 'BIOMAS'");
+      expect(text).toContain('ST_Intersects(subject.geom, s.geom)');
+      expect(values).toEqual(
+        expect.arrayContaining([-47.9, -15.7, 5000, '2026-01-31']),
+      );
+    });
+
+    it('intersects BIOMAS with the stored analysis subject geometry', async () => {
+      const prisma = makePrismaMock();
+      prisma.$queryRaw.mockResolvedValue([{ code: null, label: 'Pampa' }]);
+      const service = new AnalysisDetailService(
+        prisma as any,
+        { buildDocInfo: jest.fn() } as any,
+        () => now,
+      );
+
+      const biomas = await (service as any).fetchBiomas(
+        'landwatch',
+        { kind: 'geometry', analysisId: 'analysis-geometry-bioma' },
+        '2026-01-31',
+      );
+
+      expect(biomas).toEqual(['Pampa']);
+      const { text, values } = biomasQuery(prisma);
+      expect(text).toContain('"app"."analysis_subject_geometry"');
+      expect(text).toContain('4674');
+      expect(text).not.toContain('fn_sicar_feature_asof');
+      expect(text).toContain('ST_Intersects(subject.geom, s.geom)');
+      expect(values).toEqual(
+        expect.arrayContaining(['analysis-geometry-bioma', '2026-01-31']),
+      );
+    });
+
+    it('intersects BIOMAS with the CAR geometry as of the analysis date', async () => {
+      const prisma = makePrismaMock();
+      prisma.$queryRaw.mockResolvedValue([{ code: null, label: 'Caatinga' }]);
+      const service = new AnalysisDetailService(
+        prisma as any,
+        { buildDocInfo: jest.fn() } as any,
+        () => now,
+      );
+
+      const biomas = await (service as any).fetchBiomas(
+        'landwatch',
+        { kind: 'car', carKey: 'BA-1' },
+        '2026-01-31',
+      );
+
+      expect(biomas).toEqual(['Caatinga']);
+      const { text, values } = biomasQuery(prisma);
+      expect(text).toContain('"landwatch"."fn_sicar_feature_asof"');
+      expect(values).toEqual(expect.arrayContaining(['BA-1', '2026-01-31']));
+    });
+
+    it('returns no biomas without querying when the radius subject is incomplete', async () => {
+      const prisma = makePrismaMock();
+      prisma.analysis.findUnique.mockResolvedValue({
+        id: 'analysis-radius-incomplete',
+        carKey: null,
+        subjectType: 'RADIUS',
+        radiusCenterLat: null,
+        radiusCenterLng: null,
+        radiusM: null,
+        analysisDate: new Date('2026-01-31'),
+        analysisKind: AnalysisKind.STANDARD,
+        analysisDocs: [],
+        status: 'completed',
+        farm: null,
+        results: [],
+      });
+      const service = new AnalysisDetailService(
+        prisma as any,
+        { buildDocInfo: jest.fn() } as any,
+        () => now,
+      );
+      stubDetailFetchers(service);
+      const biomasSpy = jest.spyOn(service as any, 'fetchBiomas');
+
+      const detail = await service.getById('analysis-radius-incomplete');
+
+      expect(biomasSpy).not.toHaveBeenCalled();
+      expect(detail.biomas).toEqual([]);
+    });
+  });
+
   it('keeps DETER dataset labels distinct by dataset code', () => {
     const prisma = makePrismaMock();
     const docInfo = { buildDocInfo: jest.fn() };
