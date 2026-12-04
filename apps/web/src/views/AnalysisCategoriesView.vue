@@ -71,18 +71,18 @@
             >
               <label class="flex items-center gap-2">
                 <input
-                  v-model="selection[family.familyCode].selected"
+                  v-model="selection[family.familyCode]!.selected"
                   type="checkbox"
                   :data-testid="`family-${family.familyCode}`"
                 />
                 {{ family.familyCode }}
               </label>
-              <template v-if="family.years.length && selection[family.familyCode].selected">
+              <template v-if="family.years.length && selection[family.familyCode]!.selected">
                 <span class="text-xs text-muted-foreground">a partir de</span>
                 <UiSelect
-                  :model-value="String(selection[family.familyCode].minYear ?? '')"
+                  :model-value="String(selection[family.familyCode]!.minYear ?? '')"
                   class="w-28"
-                  @update:model-value="selection[family.familyCode].minYear = $event ? Number($event) : null"
+                  @update:model-value="selection[family.familyCode]!.minYear = $event ? Number($event) : null"
                 >
                   <option v-for="year in family.years" :key="year" :value="String(year)">{{ year }}</option>
                 </UiSelect>
