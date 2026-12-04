@@ -1223,7 +1223,6 @@ describe('AnalysisRunnerService', () => {
       analysisDocs: [],
     });
     prisma.analysisDataset.findMany.mockResolvedValue([
-      { datasetId: 1n, datasetCode: 'SICAR' },
       { datasetId: 2n, datasetCode: 'PRODES_AMZ_2024' },
     ]);
     const base = {
@@ -1238,7 +1237,7 @@ describe('AnalysisRunnerService', () => {
       {
         ...base,
         category_code: 'SICAR',
-        dataset_code: 'SICAR',
+        dataset_code: 'CAR_MT',
         snapshot_date: null,
         feature_id: 1n,
         geom_id: 101n,
@@ -1274,10 +1273,10 @@ describe('AnalysisRunnerService', () => {
 
     const saved = prisma.analysisResult.createMany.mock.calls[0][0].data;
     expect(saved.map((row: any) => row.datasetCode)).toEqual([
-      'SICAR',
+      'CAR_MT',
       'PRODES_AMZ_2024',
     ]);
-    expect(prisma.$queryRaw.mock.calls[0][0].values).toContainEqual(['1', '2']);
+    expect(prisma.$queryRaw.mock.calls[0][0].values).toContainEqual(['2']);
   });
 
   it('fails a STANDARD analysis that has no dataset snapshot', async () => {
@@ -1373,7 +1372,19 @@ describe('AnalysisRunnerService', () => {
         '2026-01-31',
         ids,
       ),
+      runner.buildAreaFallbackQuery('landwatch', 'CAR-1', undefined, ids),
     ];
+    process.env.ANALYSIS_STANDARD_ASOF_USE_LEGACY_AREA = 'true';
+    const legacy = runner.buildStandardAsofAreaQuery(
+      'landwatch',
+      'CAR-1',
+      '2026-01-31',
+      ids,
+    );
+    expect(extractSqlText(legacy)).toContain(
+      'fn_intersections_asof_area_legacy',
+    );
+    queries.push(legacy);
     for (const query of queries) {
       expect(extractSqlText(query)).toContain('p_dataset_ids =>');
       expect(query.values).toContainEqual(ids);
