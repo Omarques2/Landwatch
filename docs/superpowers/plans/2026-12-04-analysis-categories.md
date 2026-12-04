@@ -3652,9 +3652,12 @@ Esperado: só as 4 criações tratadas na Tarefa 4 (todas dentro de `$transactio
 
 A ordem é obrigatória: a migration precisa rodar **antes** da ingestão do PRODES 2008–2019, senão o seed da Tier 1 aborta (guarda na migration).
 
+**Atenção:** `analysis_dataset_filter_apply.sql` precisa ser aplicado em cada banco **antes** de o deploy da API chegar nele (a API nova depende das funções SQL filtradas). Staging e produção seguem a mesma regra.
+
 - [ ] **1. Staging:** funções SQL (Tarefa 5, passo 5) → `prisma migrate deploy` + validação (Tarefa 2, passo 6) → deploy API/web no staging → criar uma análise CAR (Tier 1), uma raio e uma geometria; conferir em `app.analysis_dataset` que cada uma tem lista e que o detalhe mostra "Categoria: Tier 1". Criar uma análise "Completa" e conferir que a lista inclui famílias novas.
 - [ ] **2. Produção — funções SQL:** `psql <prod> -v ON_ERROR_STOP=1 -f apps/Versionamento/sql/analysis_dataset_filter_apply.sql` (compatível com a API atual) e consultas 1 e 4 da validação.
 - [ ] **3. Produção — deploy API + web** (a migration roda no deploy, como as anteriores; confirmar no pipeline). Rodar `analysis_profiles_validation.sql` em produção.
+- [ ] **3b. Reparo da janela de deploy (staging e produção, logo após o deploy da API):** o CD roda `prisma migrate deploy` antes da troca do container; enquanto a revisão antiga ainda atende, ela pode criar análises STANDARD com `profile_id` NULL e sem linhas em `analysis_dataset`. Rodar `psql <banco> -v ON_ERROR_STOP=1 -f apps/Versionamento/sql/analysis_profiles_repair_deploy_window.sql` (idempotente, transação única) e conferir que `standard_analyses_without_dataset_rows` retorna 0.
 - [ ] **4. Produção — smoke test:** uma análise pela automação (sem categoria) deve sair com `profile_name = 'Tier 1'`; comparar a contagem de interseções com uma análise anterior do mesmo CAR.
 - [ ] **5. PRODES 2008–2019:** ingerir os arquivos baixados em `~/landwatch-prodes-2008/PRODES/<bioma>/` com `bulk_ingest.py --category PRODES --snapshot-date 2026-01-01` (mesma data-base dos PRODES atuais, para análises retroativas de 2026 da Completa enxergarem esses anos). Depois, conferir que a Tier 1 continua igual (nenhuma regra mudou; análise nova Tier 1 não lista PRODES não-Amazônia < 2020) e que uma análise Completa lista 2008+.
 - [ ] **6.** Em `apps/Versionamento/jobs/steps/download_prodes.py`, mudar `MIN_YEAR_BY_WS` para 2008 em todos os biomas (commit separado), para que os próximos downloads mantenham o histórico.
