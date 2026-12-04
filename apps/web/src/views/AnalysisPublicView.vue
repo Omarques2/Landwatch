@@ -74,6 +74,9 @@
         </div>
         <div v-else class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
           <div><span class="font-semibold">Data:</span> {{ formatDate(analysis?.analysisDate) }}</div>
+          <div v-if="analysis?.profileName">
+            <span class="font-semibold">Categoria:</span> {{ analysis.profileName }}
+          </div>
           <div>
             <span class="font-semibold">{{ isGeometryAnalysis ? "Municípios:" : "Município:" }}</span>
             {{
@@ -376,6 +379,7 @@ type AnalysisDetail = {
   overlapStatus?: AnalysisOverlapStatus | null;
   legendOverlap?: Record<string, number>;
   docInfos?: DocInfo[];
+  profileName?: string | null;
   analysisDate: string;
   status: string;
   intersectionCount?: number;

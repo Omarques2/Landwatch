@@ -116,6 +116,51 @@ describe("AnalysisPublicView", () => {
     expect(wrapper.text()).toContain("-22.321654, -48.765432");
   });
 
+  it("shows the analysis category", async () => {
+    const getMock = http.get as unknown as ReturnType<typeof vi.fn>;
+    getMock.mockImplementation((url: string) => {
+      if (url === "/v1/public/analyses/analysis-public-1") {
+        return Promise.resolve({
+          data: {
+            data: {
+              id: "analysis-public-1",
+              carKey: "MT-123",
+              farmName: "Fazenda pública",
+              profileName: "Completa",
+              analysisDate: "2026-02-12",
+              status: "completed",
+              analysisKind: "STANDARD",
+              biomas: [],
+              intersectionCount: 0,
+              datasetGroups: [],
+              results: [],
+            },
+          },
+        });
+      }
+      if (url === "/v1/public/analyses/analysis-public-1/vector-map") {
+        return Promise.resolve({ data: { data: publicVectorMapPayload([], false) } });
+      }
+      if (url === "/v1/public/analyses/analysis-public-1/attachments") {
+        return Promise.resolve({ data: { data: [] } });
+      }
+      return Promise.reject(new Error(`unexpected request: ${url}`));
+    });
+
+    const wrapper = mount(AnalysisPublicView, {
+      global: {
+        stubs: {
+          AnalysisVectorMap: { template: "<div data-test='analysis-map'></div>" },
+          AnalysisWatermark: { template: "<div />" },
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Categoria:");
+    expect(wrapper.text()).toContain("Completa");
+  });
+
   it("hides attachment actions when public analysis has no attachments", async () => {
     const getMock = http.get as unknown as ReturnType<typeof vi.fn>;
     getMock.mockImplementation((url: string) => {
