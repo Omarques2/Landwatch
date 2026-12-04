@@ -237,4 +237,26 @@ describe('AutomationAnalysesController', () => {
       Buffer.from('%PDF-test'),
     );
   });
+  it('always creates automation analyses with the default category', async () => {
+    const analysesService = {
+      createForActor: jest.fn().mockResolvedValue({ analysisId: 'analysis-1' }),
+    };
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [AutomationAnalysesController],
+      providers: [
+        { provide: AnalysesService, useValue: analysesService },
+        ...accessProviders(),
+      ],
+    }).compile();
+    const controller = module.get(AutomationAnalysesController);
+
+    await controller.create(
+      { apiKey: { id: 'key-1' }, headers: {} } as any,
+      { carKey: 'CAR-1', analysisCategoryId: 'cat-2' } as any,
+    );
+
+    expect(
+      analysesService.createForActor.mock.calls[0][1].analysisCategoryId,
+    ).toBeUndefined();
+  });
 });

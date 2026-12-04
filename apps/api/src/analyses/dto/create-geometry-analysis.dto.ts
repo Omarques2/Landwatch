@@ -4,6 +4,7 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
 } from 'class-validator';
 
@@ -33,4 +34,8 @@ export class CreateGeometryAnalysisDto {
   @IsOptional()
   @IsISO8601()
   analysisDate?: string;
+
+  @IsOptional()
+  @IsUUID()
+  analysisCategoryId?: string;
 }

@@ -39,6 +39,11 @@ import {
   ANALYSIS_VECTOR_TILE_VERSION,
 } from './analysis-cache.constants';
 
+import {
+  AnalysisCategoryResolver,
+  type ResolvedCategory,
+} from '../analysis-categories/analysis-category-resolver';
+
 type CreateAnalysisInput = {
   carKey: string;
   documents?: string[];
@@ -46,6 +51,7 @@ type CreateAnalysisInput = {
   farmId?: string;
   farmName?: string;
   analysisKind?: AnalysisKind;
+  analysisCategoryId?: string;
 };
 
 type CreateActor = {
@@ -64,6 +70,7 @@ type CreateRadiusAnalysisInput = {
   name: string;
   documents?: string[];
   analysisDate?: string;
+  analysisCategoryId?: string;
 };
 
 type GeometryUpload = {
@@ -78,6 +85,7 @@ type CreateGeometryAnalysisInput = {
   file: GeometryUpload;
   documents?: string[];
   analysisDate?: string;
+  analysisCategoryId?: string;
 };
 
 type AnalysisMapRow = {
@@ -139,13 +147,35 @@ export class AnalysesService {
     private readonly landwatchStatus: LandwatchStatusService,
     @Optional() @Inject(NOW_PROVIDER) nowProvider?: () => Date,
     @Optional() subjectParser?: AnalysisSubjectParserService,
+    @Optional() categories?: AnalysisCategoryResolver,
   ) {
     this.nowProvider =
       typeof nowProvider === 'function' ? nowProvider : () => new Date();
     this.subjectParser = subjectParser ?? new AnalysisSubjectParserService();
+    this.categories = categories ?? new AnalysisCategoryResolver();
   }
 
   private readonly subjectParser: AnalysisSubjectParserService;
+  private readonly categories: AnalysisCategoryResolver;
+
+  private categoryData(category: ResolvedCategory | null) {
+    return {
+      profileId: category?.profileId ?? null,
+      profileName: category?.profileName ?? null,
+    };
+  }
+
+  private categoryResponse(category: ResolvedCategory | null) {
+    return category
+      ? { id: category.profileId, name: category.profileName }
+      : null;
+  }
+
+  // Used by schedules to validate a category before storing it.
+  async assertCategoryUsable(categoryId: string): Promise<string> {
+    const resolved = await this.categories.resolve(this.prisma, categoryId);
+    return resolved.profileId;
+  }
 
   private getSchema(): string {
     const schema = process.env.LANDWATCH_SCHEMA ?? 'landwatch';
@@ -293,6 +323,11 @@ export class AnalysesService {
 
     await this.ensureCarExists(carKey, analysisDate);
 
+    const category =
+      analysisKind === AnalysisKind.STANDARD
+        ? await this.categories.resolve(this.prisma, input.analysisCategoryId)
+        : null;
+
     const farm = input.farmId
       ? await this.prisma.farm.findUnique({
           where: { id: input.farmId },
@@ -429,7 +464,7 @@ export class AnalysesService {
         }
       }
 
-      return tx.analysis.create({
+      const created = await tx.analysis.create({
         data: {
           carKey,
           analysisDocs: documents as Prisma.InputJsonValue,
@@ -442,6 +477,7 @@ export class AnalysesService {
           farmNameSnapshot,
           hasIntersections: false,
           intersectionCount: 0,
+          ...this.categoryData(category),
         },
         select: {
           id: true,
@@ -451,6 +487,10 @@ export class AnalysesService {
           analysisKind: true,
         },
       });
+      if (category) {
+        await this.categories.persistSnapshot(tx, created.id, category);
+      }
+      return created;
     });
 
     this.runner.enqueue(analysis.id);
@@ -470,6 +510,7 @@ export class AnalysesService {
       analysisDate: analysis.analysisDate,
       status: analysis.status,
       analysisKind: analysis.analysisKind,
+      analysisCategory: this.categoryResponse(category),
     };
   }
 
@@ -517,31 +558,41 @@ export class AnalysesService {
       .filter((doc) => doc.docType === FarmDocType.CNPJ)
       .map((doc) => doc.docNormalized);
 
-    const analysis = await this.prisma.analysis.create({
-      data: {
-        subjectType: 'RADIUS',
-        carKey: null,
-        analysisDocs: documents as Prisma.InputJsonValue,
-        analysisDate: new Date(analysisDate),
-        status: 'pending',
-        analysisKind: AnalysisKind.STANDARD,
-        createdByUserId: userId,
-        orgId: orgId ?? undefined,
-        farmId: null,
-        farmNameSnapshot: name,
-        radiusCenterLat: input.lat,
-        radiusCenterLng: input.lng,
-        radiusM: input.radiusMeters,
-        hasIntersections: false,
-        intersectionCount: 0,
-      },
-      select: {
-        id: true,
-        analysisDate: true,
-        status: true,
-        analysisKind: true,
-        subjectType: true,
-      },
+    const category = await this.categories.resolve(
+      this.prisma,
+      input.analysisCategoryId,
+    );
+
+    const analysis = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.analysis.create({
+        data: {
+          subjectType: 'RADIUS',
+          carKey: null,
+          analysisDocs: documents as Prisma.InputJsonValue,
+          analysisDate: new Date(analysisDate),
+          status: 'pending',
+          analysisKind: AnalysisKind.STANDARD,
+          createdByUserId: userId,
+          orgId: orgId ?? undefined,
+          farmId: null,
+          farmNameSnapshot: name,
+          radiusCenterLat: input.lat,
+          radiusCenterLng: input.lng,
+          radiusM: input.radiusMeters,
+          hasIntersections: false,
+          intersectionCount: 0,
+          ...this.categoryData(category),
+        },
+        select: {
+          id: true,
+          analysisDate: true,
+          status: true,
+          analysisKind: true,
+          subjectType: true,
+        },
+      });
+      await this.categories.persistSnapshot(tx, created.id, category);
+      return created;
     });
 
     this.runner.enqueue(analysis.id);
@@ -561,6 +612,7 @@ export class AnalysesService {
       status: analysis.status,
       analysisKind: analysis.analysisKind,
       subjectType: analysis.subjectType,
+      analysisCategory: this.categoryResponse(category),
     };
   }
 
@@ -590,6 +642,11 @@ export class AnalysesService {
       await this.landwatchStatus.assertNotRefreshing();
     }
 
+    const category = await this.categories.resolve(
+      this.prisma,
+      input.analysisCategoryId,
+    );
+
     const parsed = await this.subjectParser.parse(
       input.file.buffer,
       input.file.originalname,
@@ -610,6 +667,7 @@ export class AnalysesService {
           farmNameSnapshot: name,
           hasIntersections: false,
           intersectionCount: 0,
+          ...this.categoryData(category),
         },
         select: {
           id: true,
@@ -657,6 +715,7 @@ export class AnalysesService {
           message: 'A geometria não contém uma área válida.',
         });
       }
+      await this.categories.persistSnapshot(tx, created.id, category);
       return created;
     });
 
@@ -681,6 +740,7 @@ export class AnalysesService {
       analysisKind: analysis.analysisKind,
       subjectType: analysis.subjectType,
       sourceFormat: parsed.sourceFormat,
+      analysisCategory: this.categoryResponse(category),
     };
   }
 
@@ -713,6 +773,7 @@ export class AnalysesService {
     createdByUserId: string;
     analysisKind: AnalysisKind;
     scheduleId: string;
+    profileId?: string | null;
   }) {
     const farm = await this.prisma.farm.findUnique({
       where: { id: input.farmId },
@@ -743,22 +804,34 @@ export class AnalysesService {
           }))
         : [];
 
-    const analysis = await this.prisma.analysis.create({
-      data: {
-        carKey: farm.carKey,
-        analysisDocs: docs as Prisma.InputJsonValue,
-        analysisDate: new Date(analysisDate),
-        status: 'pending',
-        analysisKind: input.analysisKind,
-        createdByUserId: input.createdByUserId,
-        orgId: farm.orgId ?? undefined,
-        farmId: farm.id,
-        farmNameSnapshot: this.normalizeFarmNameInput(farm.name),
-        scheduleId: input.scheduleId,
-        hasIntersections: false,
-        intersectionCount: 0,
-      },
-      select: { id: true },
+    const category =
+      input.analysisKind === AnalysisKind.STANDARD
+        ? await this.categories.resolve(this.prisma, input.profileId ?? null)
+        : null;
+
+    const analysis = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.analysis.create({
+        data: {
+          carKey: farm.carKey,
+          analysisDocs: docs as Prisma.InputJsonValue,
+          analysisDate: new Date(analysisDate),
+          status: 'pending',
+          analysisKind: input.analysisKind,
+          createdByUserId: input.createdByUserId,
+          orgId: farm.orgId ?? undefined,
+          farmId: farm.id,
+          farmNameSnapshot: this.normalizeFarmNameInput(farm.name),
+          scheduleId: input.scheduleId,
+          hasIntersections: false,
+          intersectionCount: 0,
+          ...this.categoryData(category),
+        },
+        select: { id: true },
+      });
+      if (category) {
+        await this.categories.persistSnapshot(tx, created.id, category);
+      }
+      return created;
     });
 
     this.runner.enqueue(analysis.id);

@@ -16,9 +16,15 @@ import { AnalysisSubjectParserService } from './analysis-subject-parser.service'
 import { LandwatchStatusModule } from '../landwatch-status/landwatch-status.module';
 import { AlertsModule } from '../alerts/alerts.module';
 import { AttachmentsModule } from '../attachments/attachments.module';
+import { AnalysisCategoriesModule } from '../analysis-categories/analysis-categories.module';
 
 @Module({
-  imports: [LandwatchStatusModule, AlertsModule, AttachmentsModule],
+  imports: [
+    LandwatchStatusModule,
+    AlertsModule,
+    AttachmentsModule,
+    AnalysisCategoriesModule,
+  ],
   controllers: [
     AnalysesController,
     PublicAnalysesController,

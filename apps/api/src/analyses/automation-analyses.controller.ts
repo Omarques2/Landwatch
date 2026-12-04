@@ -55,7 +55,12 @@ export class AutomationAnalysesController {
     // Create is always org-scoped: a PLATFORM key must specify the target org
     // via X-Org-Id (a TENANT key may only target its own org).
     const actor = await this.actor(req, { orgId: this.orgHeader(req) });
-    return this.analyses.createForActor(actor, dto);
+    // Automation always runs the default category (Tier 1); integrations
+    // never choose one.
+    return this.analyses.createForActor(actor, {
+      ...dto,
+      analysisCategoryId: undefined,
+    });
   }
 
   @Get(':id')

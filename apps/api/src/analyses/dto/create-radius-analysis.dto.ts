@@ -6,6 +6,7 @@ import {
   IsLongitude,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Max,
   Min,
@@ -36,4 +37,8 @@ export class CreateRadiusAnalysisDto {
   @IsOptional()
   @IsISO8601()
   analysisDate?: string;
+
+  @IsOptional()
+  @IsUUID()
+  analysisCategoryId?: string;
 }

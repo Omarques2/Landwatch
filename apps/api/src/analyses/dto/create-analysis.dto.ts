@@ -36,4 +36,8 @@ export class CreateAnalysisDto {
   @IsOptional()
   @IsEnum(AnalysisKind)
   analysisKind?: AnalysisKind;
+
+  @IsOptional()
+  @IsUUID()
+  analysisCategoryId?: string;
 }

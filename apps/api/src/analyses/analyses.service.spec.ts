@@ -1,4 +1,6 @@
+import { BadRequestException } from '@nestjs/common';
 import { AnalysesService } from './analyses.service';
+import { AnalysisCategoryResolver } from '../analysis-categories/analysis-category-resolver';
 import { AnalysisKind } from '@prisma/client';
 import { ANALYSIS_CACHE_VERSION } from './analysis-cache.constants';
 import type { ParsedAnalysisSubject } from './analysis-subject-parser.service';
@@ -15,6 +17,29 @@ const tenantActor = {
   isPlatformOrgAdmin: false,
   source: 'user',
 } as any;
+
+const TIER1_RESOLVED = {
+  profileId: 'profile-tier1',
+  profileName: 'Tier 1',
+  datasets: [
+    {
+      datasetId: '1',
+      datasetCode: 'CAR_MT',
+      categoryCode: 'SICAR',
+      hasCompletedVersion: true,
+    },
+  ],
+};
+
+beforeEach(() => {
+  jest.restoreAllMocks();
+  jest
+    .spyOn(AnalysisCategoryResolver.prototype, 'resolve')
+    .mockResolvedValue(TIER1_RESOLVED as any);
+  jest
+    .spyOn(AnalysisCategoryResolver.prototype, 'persistSnapshot')
+    .mockResolvedValue(undefined);
+});
 
 function makePrismaMock() {
   const prisma: any = {
@@ -186,7 +211,7 @@ describe('AnalysesService', () => {
         orgId: 'org-sigfarm',
         orgKind: 'PLATFORM',
         isPlatformUser: true,
-      } as any,
+      },
       {
         carKey: 'CAR-1',
         farmId: 'farm-merola',
@@ -1168,5 +1193,159 @@ describe('AnalysesService', () => {
       }),
     );
     expect(deps.runner.enqueue).toHaveBeenCalledWith('an-radius');
+  });
+  describe('analysis categories', () => {
+    function makeService(prisma: any, deps: ReturnType<typeof makeDeps>) {
+      return new AnalysesService(
+        prisma,
+        deps.runner as any,
+        deps.detail as any,
+        deps.cache as any,
+        deps.vectorMap as any,
+        deps.postprocess as any,
+        deps.pdf as any,
+        deps.landwatchStatus as any,
+        () => now,
+      );
+    }
+
+    it('creates a STANDARD CAR analysis with the default category snapshot', async () => {
+      const prisma = makePrismaMock();
+      prisma.$queryRaw.mockResolvedValueOnce([{ ok: 1 }]);
+      prisma.farm.findFirst.mockResolvedValue({ id: 'farm-1', orgId: 'org-1' });
+      const service = makeService(prisma, makeDeps());
+
+      const result = await service.createForActor(tenantActor, {
+        carKey: 'CAR-1',
+      });
+
+      expect(AnalysisCategoryResolver.prototype.resolve).toHaveBeenCalledWith(
+        prisma,
+        undefined,
+      );
+      expect(prisma.analysis.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            profileId: 'profile-tier1',
+            profileName: 'Tier 1',
+          }),
+        }),
+      );
+      expect(
+        AnalysisCategoryResolver.prototype.persistSnapshot,
+      ).toHaveBeenCalledWith(prisma, 'analysis-1', TIER1_RESOLVED);
+      expect((result as any).analysisCategory).toEqual({
+        id: 'profile-tier1',
+        name: 'Tier 1',
+      });
+    });
+
+    it('uses the requested category id', async () => {
+      const prisma = makePrismaMock();
+      prisma.$queryRaw.mockResolvedValueOnce([{ ok: 1 }]);
+      prisma.farm.findFirst.mockResolvedValue({ id: 'farm-1', orgId: 'org-1' });
+      const service = makeService(prisma, makeDeps());
+
+      await service.createForActor(tenantActor, {
+        carKey: 'CAR-1',
+        analysisCategoryId: 'cat-2',
+      });
+
+      expect(AnalysisCategoryResolver.prototype.resolve).toHaveBeenCalledWith(
+        prisma,
+        'cat-2',
+      );
+    });
+
+    it('does not create the analysis when the category is invalid', async () => {
+      const prisma = makePrismaMock();
+      prisma.$queryRaw.mockResolvedValueOnce([{ ok: 1 }]);
+      prisma.farm.findFirst.mockResolvedValue({ id: 'farm-1', orgId: 'org-1' });
+      (
+        AnalysisCategoryResolver.prototype.resolve as jest.Mock
+      ).mockRejectedValueOnce(
+        new BadRequestException({ code: 'ANALYSIS_CATEGORY_INVALID' }),
+      );
+      const service = makeService(prisma, makeDeps());
+
+      await expect(
+        service.createForActor(tenantActor, {
+          carKey: 'CAR-1',
+          analysisCategoryId: 'missing',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.analysis.create).not.toHaveBeenCalled();
+    });
+
+    it('does not attach a category to DETER analyses', async () => {
+      const prisma = makePrismaMock();
+      prisma.$queryRaw.mockResolvedValueOnce([{ ok: 1 }]);
+      prisma.farm.findFirst.mockResolvedValue({ id: 'farm-1', orgId: 'org-1' });
+      prisma.analysis.create.mockResolvedValue({
+        id: 'analysis-1',
+        status: 'pending',
+        analysisKind: AnalysisKind.DETER,
+      });
+      const service = makeService(prisma, makeDeps());
+
+      const result = await service.createForActor(tenantActor, {
+        carKey: 'CAR-1',
+        analysisKind: AnalysisKind.DETER,
+      });
+
+      expect(AnalysisCategoryResolver.prototype.resolve).not.toHaveBeenCalled();
+      expect(
+        AnalysisCategoryResolver.prototype.persistSnapshot,
+      ).not.toHaveBeenCalled();
+      expect(prisma.analysis.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ profileId: null, profileName: null }),
+        }),
+      );
+      expect((result as any).analysisCategory).toBeNull();
+    });
+
+    it('snapshots radius analyses inside a transaction', async () => {
+      const prisma = makePrismaMock();
+      const service = makeService(prisma, makeDeps());
+
+      await service.createRadiusForActor(
+        { userId: 'user-1', orgId: 'org-1' } as any,
+        { lat: -10, lng: -50, radiusMeters: 1000, name: 'Raio teste' },
+      );
+
+      expect(prisma.$transaction).toHaveBeenCalled();
+      expect(
+        AnalysisCategoryResolver.prototype.persistSnapshot,
+      ).toHaveBeenCalledWith(prisma, 'analysis-1', TIER1_RESOLVED);
+    });
+
+    it('creates scheduled STANDARD analyses with the schedule category', async () => {
+      const prisma = makePrismaMock();
+      prisma.farm.findUnique.mockResolvedValue({
+        id: 'farm-1',
+        orgId: 'org-1',
+        carKey: 'CAR-1',
+        name: 'Fazenda 1',
+        documents: [],
+      });
+      const service = makeService(prisma, makeDeps());
+
+      await service.createScheduled({
+        farmId: 'farm-1',
+        createdByUserId: 'user-1',
+        analysisKind: AnalysisKind.STANDARD,
+        scheduleId: 'schedule-1',
+        profileId: 'cat-2',
+      } as any);
+
+      expect(AnalysisCategoryResolver.prototype.resolve).toHaveBeenCalledWith(
+        prisma,
+        'cat-2',
+      );
+      expect(
+        AnalysisCategoryResolver.prototype.persistSnapshot,
+      ).toHaveBeenCalledWith(prisma, 'analysis-1', TIER1_RESOLVED);
+    });
   });
 });
