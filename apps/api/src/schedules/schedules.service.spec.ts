@@ -312,6 +312,59 @@ describe('SchedulesService', () => {
     });
   });
 
+  it('passes the schedule category on runNow', async () => {
+    const prisma = makePrismaMock();
+    prisma.analysisSchedule.findUnique.mockResolvedValue({
+      id: 'schedule-1',
+      farmId: 'farm-1',
+      createdByUserId: 'user-1',
+      analysisKind: AnalysisKind.STANDARD,
+      frequency: ScheduleFrequency.DAILY,
+      profileId: 'cat-2',
+      updatedAt: new Date('2026-02-12T09:59:00.000Z'),
+    });
+    prisma.analysisSchedule.updateMany.mockResolvedValue({ count: 1 });
+    const analyses = {
+      createScheduled: jest.fn().mockResolvedValue({ id: 'analysis-1' }),
+    };
+    const service = new SchedulesService(prisma, analyses as any, () => now);
+
+    await service.runNowForActor(null, 'schedule-1');
+
+    expect(analyses.createScheduled).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleId: 'schedule-1', profileId: 'cat-2' }),
+    );
+  });
+
+  it('logs and counts failures in runDue', async () => {
+    const prisma = makePrismaMock();
+    prisma.analysisSchedule.findMany.mockResolvedValue([
+      {
+        id: 'schedule-1',
+        farmId: 'farm-1',
+        createdByUserId: 'user-1',
+        analysisKind: AnalysisKind.STANDARD,
+        frequency: ScheduleFrequency.WEEKLY,
+        profileId: 'cat-2',
+      },
+    ]);
+    prisma.analysisSchedule.updateMany.mockResolvedValue({ count: 1 });
+    const analyses = {
+      createScheduled: jest.fn().mockRejectedValue(new Error('boom')),
+    };
+    const service = new SchedulesService(prisma, analyses as any, () => now);
+    const warn = jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
+
+    const result = await service.runDue();
+
+    expect(result).toEqual({ processed: 1, created: 0, failed: 1 });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('schedule.run.failed'),
+    );
+  });
+
   it('rejects runNow when there is an in-flight analysis for the same schedule', async () => {
     const prisma = makePrismaMock();
     prisma.analysisSchedule.findUnique.mockResolvedValue({

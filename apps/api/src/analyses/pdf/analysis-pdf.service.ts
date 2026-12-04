@@ -659,7 +659,12 @@ export class AnalysisPdfService {
       [
         'Data:',
         detail.profileName
-          ? `${formatDate(detail.analysisDate)} • ${detail.profileName}`
+          ? this.truncate(
+              `${formatDate(detail.analysisDate)} • ${detail.profileName}`,
+              245 - 40,
+              state.fonts.regular,
+              8.5,
+            )
           : formatDate(detail.analysisDate),
         municipalityLabel,
         municipalityValue,

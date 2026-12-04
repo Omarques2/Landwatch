@@ -116,7 +116,6 @@ export class SchedulesService {
       pageSize: number;
       farmId?: string;
       isActive?: boolean;
-      analysisCategoryId?: string;
     },
   ) {
     const where = {
@@ -179,7 +178,6 @@ export class SchedulesService {
       frequency?: ScheduleFrequency;
       timezone?: string;
       isActive?: boolean;
-      analysisCategoryId?: string;
     },
   ) {
     return this.updateForActor(null, id, input);
@@ -193,7 +191,6 @@ export class SchedulesService {
       frequency?: ScheduleFrequency;
       timezone?: string;
       isActive?: boolean;
-      analysisCategoryId?: string;
     },
   ) {
     const current = await this.prisma.analysisSchedule.findUnique({

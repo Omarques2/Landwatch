@@ -26,7 +26,7 @@ export class AlertsService {
         id: { not: input.analysisId },
       },
       orderBy: { completedAt: 'desc' },
-      select: { id: true, completedAt: true },
+      select: { id: true, createdAt: true },
     });
 
     if (!previous?.id) {
@@ -55,7 +55,7 @@ export class AlertsService {
       input.analysisKind === AnalysisKind.STANDARD
         ? await this.datasetsOutsidePreviousCategory(
             previous.id,
-            previous.completedAt,
+            previous.createdAt,
             input.analysisId,
           )
         : new Set<string>();
@@ -92,7 +92,7 @@ export class AlertsService {
   // intersections are not "new".
   private async datasetsOutsidePreviousCategory(
     previousId: string,
-    previousCompletedAt: Date | null,
+    previousCreatedAt: Date,
     currentId: string,
   ): Promise<Set<string>> {
     const rows = await this.prisma.analysisDataset.findMany({
@@ -110,7 +110,7 @@ export class AlertsService {
           row.analysisId === currentId && !previousCodes.has(row.datasetCode),
       )
       .map((row) => row.datasetCode);
-    if (!previousCodes.size || !candidates.length || !previousCompletedAt) {
+    if (!previousCodes.size || !candidates.length) {
       return new Set();
     }
     const schema = landwatchSchema();
@@ -119,13 +119,13 @@ export class AlertsService {
       SELECT d.code
       FROM ${Prisma.raw(`"${schema}"."lw_dataset"`)} d
       WHERE d.code IN (${Prisma.join(candidates)})
-        AND EXISTS (
-          SELECT 1
-          FROM ${Prisma.raw(`"${schema}"."lw_dataset_version"`)} v
-          WHERE v.dataset_id = d.dataset_id
-            AND v.status = 'COMPLETED'
-            AND v.loaded_at <= ${previousCompletedAt}
-        )
+        AND least(
+          (SELECT min(v.loaded_at)
+           FROM ${Prisma.raw(`"${schema}"."lw_dataset_version"`)} v
+           WHERE v.dataset_id = d.dataset_id
+             AND v.status IN ('COMPLETED', 'SKIPPED_NO_CHANGES')),
+          d.created_at
+        ) <= ${previousCreatedAt}
     `,
     );
     return new Set((existed ?? []).map((row) => row.code));

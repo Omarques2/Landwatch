@@ -29,7 +29,7 @@ describe('AlertsService', () => {
     const prisma = makePrismaMock();
     prisma.analysis.findFirst.mockResolvedValue({
       id: 'analysis-prev',
-      completedAt: new Date('2026-12-01T00:00:00Z'),
+      createdAt: new Date('2026-12-01T00:00:00Z'),
     });
     prisma.analysisResult.findMany
       .mockResolvedValueOnce([
@@ -53,6 +53,9 @@ describe('AlertsService', () => {
     });
 
     expect(result).toBeNull();
+    const sqlText = prisma.$queryRaw.mock.calls[0][0].strings.join(' ');
+    expect(sqlText).toContain('SKIPPED_NO_CHANGES');
+    expect(sqlText).toContain('least(');
     expect(prisma.analysisAlert.create).not.toHaveBeenCalled();
   });
 
@@ -60,7 +63,7 @@ describe('AlertsService', () => {
     const prisma = makePrismaMock();
     prisma.analysis.findFirst.mockResolvedValue({
       id: 'analysis-prev',
-      completedAt: new Date('2026-12-01T00:00:00Z'),
+      createdAt: new Date('2026-12-01T00:00:00Z'),
     });
     prisma.analysisResult.findMany
       .mockResolvedValueOnce([
