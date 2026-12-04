@@ -1257,6 +1257,48 @@ describe('AnalysisDetailService', () => {
       expect(coverageSpy.mock.calls[0][3]).toBeNull();
     });
 
+    it('does not fetch indigenous/UCS families the frozen list lacks', async () => {
+      const { service } = setup();
+
+      await service.getById('analysis-laudo-1');
+
+      expect((service as any).fetchIndigenaPhases).not.toHaveBeenCalled();
+      expect((service as any).fetchUcsCategories).not.toHaveBeenCalled();
+      expect((service as any).fetchIndigenaPhaseHits).not.toHaveBeenCalled();
+      expect((service as any).fetchUcsCategoryHits).not.toHaveBeenCalled();
+    });
+
+    it('still fetches indigenous/UCS families present in the frozen list', async () => {
+      const { service } = setup();
+      jest.spyOn(service as any, 'fetchDatasets').mockResolvedValue([
+        {
+          dataset_code: 'TI_FUNAI',
+          category_code: 'INDIGENAS',
+          description: null,
+          is_spatial: true,
+        },
+        {
+          dataset_code: 'UCS_X',
+          category_code: 'UCS',
+          description: null,
+          is_spatial: true,
+        },
+      ]);
+
+      await service.getById('analysis-laudo-1');
+
+      expect((service as any).fetchIndigenaPhases).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(String),
+        ['TI_FUNAI'],
+      );
+      expect((service as any).fetchUcsCategories).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(String),
+        ['UCS_X'],
+      );
+    });
+
     it('reports the public overlap as pending until its public view exists', async () => {
       const { service } = setup();
       const { overlapSummary } = await (

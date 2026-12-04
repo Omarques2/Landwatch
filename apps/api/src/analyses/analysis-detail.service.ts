@@ -397,31 +397,34 @@ export class AnalysisDetailService {
       datasetCode: row.datasetCode,
       featureId: row.featureId ? row.featureId.toString() : null,
     }));
+    // STANDARD analyses only reflect their frozen dataset list: a family the
+    // category never checked must not be fetched ("all datasets") nor emitted
+    // as a false "no hit". (DETER returned earlier.)
     const [indigenaPhases, ucsCategories] = await Promise.all([
-      this.fetchIndigenaPhases(
-        schema,
-        analysisDate,
-        indigenaDatasetCodes.length ? indigenaDatasetCodes : undefined,
-      ),
-      this.fetchUcsCategories(
-        schema,
-        analysisDate,
-        ucsDatasetCodes.length ? ucsDatasetCodes : undefined,
-      ),
+      indigenaDatasetCodes.length
+        ? this.fetchIndigenaPhases(schema, analysisDate, indigenaDatasetCodes)
+        : Promise.resolve([]),
+      ucsDatasetCodes.length
+        ? this.fetchUcsCategories(schema, analysisDate, ucsDatasetCodes)
+        : Promise.resolve([]),
     ]);
     const [indigenaHits, ucsHits] = await Promise.all([
-      this.fetchIndigenaPhaseHits(
-        schema,
-        analysisDate,
-        targets,
-        indigenaDatasetCodes.length ? indigenaDatasetCodes : undefined,
-      ),
-      this.fetchUcsCategoryHits(
-        schema,
-        analysisDate,
-        targets,
-        ucsDatasetCodes.length ? ucsDatasetCodes : undefined,
-      ),
+      indigenaDatasetCodes.length
+        ? this.fetchIndigenaPhaseHits(
+            schema,
+            analysisDate,
+            targets,
+            indigenaDatasetCodes,
+          )
+        : Promise.resolve(new Set<string>()),
+      ucsDatasetCodes.length
+        ? this.fetchUcsCategoryHits(
+            schema,
+            analysisDate,
+            targets,
+            ucsDatasetCodes,
+          )
+        : Promise.resolve(new Set<string>()),
     ]);
     const datasetGroups = this.buildDatasetGroups(
       datasets,
