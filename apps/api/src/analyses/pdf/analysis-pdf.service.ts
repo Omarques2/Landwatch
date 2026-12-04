@@ -74,6 +74,7 @@ type AnalysisDetail = {
   sicarStatus?: string | null;
   docInfos?: DocInfo[];
   analysisDate: string | Date;
+  profileName?: string | null;
   status: string;
   analysisKind?: 'STANDARD' | 'DETER';
   intersectionCount?: number;
@@ -657,7 +658,9 @@ export class AnalysisPdfService {
     const rows = [
       [
         'Data:',
-        formatDate(detail.analysisDate),
+        detail.profileName
+          ? `${formatDate(detail.analysisDate)} • ${detail.profileName}`
+          : formatDate(detail.analysisDate),
         municipalityLabel,
         municipalityValue,
       ],

@@ -9,6 +9,7 @@ import { AnalysisKind, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NOW_PROVIDER } from './analysis-runner.service';
 import { DocInfoService } from './doc-info.service';
+import { scopeDocMatchesToDatasets } from './analysis-dataset-snapshot';
 import { normalizeDocList, sanitizeDoc } from '../common/validators/cpf-cnpj';
 import {
   type AnalysisAudience,
@@ -278,7 +279,7 @@ export class AnalysisDetailService {
       sicarMeta,
       datasets,
       justificationCoverage,
-      docMatches,
+      rawDocMatches,
       subjectGeometry,
       geometryMetadata,
     ] = await Promise.all([
@@ -300,7 +301,7 @@ export class AnalysisDetailService {
             sicarRow?.featureId ?? null,
             analysisDate,
           ),
-      this.fetchDatasets(schema),
+      this.fetchDatasets(schema, analysis.id, analysisKind),
       this.fetchJustificationCoverage(
         schema,
         analysis.id,
@@ -317,6 +318,11 @@ export class AnalysisDetailService {
         ? this.fetchGeometryMetadata(schema, analysis.id, analysisDate)
         : Promise.resolve({ center: null, municipalities: [] }),
     ]);
+    const docMatches = scopeDocMatchesToDatasets(
+      rawDocMatches,
+      datasets,
+      analysisKind,
+    );
     const primaryMunicipality = geometryMetadata.municipalities[0] ?? null;
 
     if (analysisKind === AnalysisKind.DETER) {
@@ -1960,16 +1966,36 @@ export class AnalysisDetailService {
     return Array.from(new Set(values));
   }
 
-  private async fetchDatasets(schema: string): Promise<DatasetRow[]> {
+  private async fetchDatasets(
+    schema: string,
+    analysisId: string,
+    analysisKind: AnalysisKind,
+  ): Promise<DatasetRow[]> {
+    const datasetTable = Prisma.raw(`"${schema}"."lw_dataset"`);
+    if (analysisKind === AnalysisKind.DETER) {
+      const rows = await this.prisma.$queryRaw<DatasetRow[]>(Prisma.sql`
+        SELECT
+          d.code AS dataset_code,
+          c.code AS category_code,
+          d.description,
+          d.is_spatial
+        FROM ${datasetTable} d
+        JOIN ${Prisma.raw(`"${schema}"."lw_category"`)} c ON c.category_id = d.category_id
+        ORDER BY c.code, d.code
+      `);
+      return Array.isArray(rows) ? rows : [];
+    }
+    // STANDARD: only the datasets frozen when the analysis was created.
     const rows = await this.prisma.$queryRaw<DatasetRow[]>(Prisma.sql`
       SELECT
-        d.code AS dataset_code,
-        c.code AS category_code,
+        ad.dataset_code,
+        ad.category_code,
         d.description,
-        d.is_spatial
-      FROM ${Prisma.raw(`"${schema}"."lw_dataset"`)} d
-      JOIN ${Prisma.raw(`"${schema}"."lw_category"`)} c ON c.category_id = d.category_id
-      ORDER BY c.code, d.code
+        COALESCE(d.is_spatial, true) AS is_spatial
+      FROM "app"."analysis_dataset" ad
+      LEFT JOIN ${datasetTable} d ON d.dataset_id = ad.dataset_id
+      WHERE ad.analysis_id = ${analysisId}::uuid
+      ORDER BY ad.category_code, ad.dataset_code
     `);
     return Array.isArray(rows) ? rows : [];
   }

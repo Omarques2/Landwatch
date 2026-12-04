@@ -17,6 +17,45 @@ function makePrismaMock() {
 describe('AnalysisDetailService', () => {
   const now = new Date('2026-02-01T00:00:00Z');
 
+  it('lists only the datasets frozen for a STANDARD analysis', async () => {
+    const prisma = makePrismaMock();
+    prisma.$queryRaw.mockResolvedValue([]);
+    const service = new AnalysisDetailService(
+      prisma as any,
+      { buildDocInfo: jest.fn() } as any,
+      () => new Date('2026-02-01T00:00:00Z'),
+    );
+
+    await (service as any).fetchDatasets(
+      'landwatch',
+      'analysis-1',
+      AnalysisKind.STANDARD,
+    );
+
+    const query = prisma.$queryRaw.mock.calls[0][0];
+    expect(query.strings.join(' ')).toContain('"app"."analysis_dataset"');
+    expect(query.values).toContain('analysis-1');
+  });
+
+  it('keeps listing every dataset for DETER analyses', async () => {
+    const prisma = makePrismaMock();
+    prisma.$queryRaw.mockResolvedValue([]);
+    const service = new AnalysisDetailService(
+      prisma as any,
+      { buildDocInfo: jest.fn() } as any,
+      () => new Date('2026-02-01T00:00:00Z'),
+    );
+
+    await (service as any).fetchDatasets(
+      'landwatch',
+      'analysis-1',
+      AnalysisKind.DETER,
+    );
+
+    const query = prisma.$queryRaw.mock.calls[0][0];
+    expect(query.strings.join(' ')).not.toContain('analysis_dataset');
+  });
+
   it('applies justification coverage to dataset groups with full and partial states', () => {
     const prisma = makePrismaMock();
     const docInfo = { buildDocInfo: jest.fn() };
