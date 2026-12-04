@@ -287,7 +287,9 @@ const pageSubtitle = computed(() => {
   if (activeKey.value === "analyses") return "Histórico de análises e PDFs";
   if (activeKey.value === "schedules") return "Configure análises recorrentes";
   if (activeKey.value === "attachments") return "Gerencie anexos por feição ativa";
-  if (activeKey.value === "admin") return "Organizações e usuários";
+  if (activeKey.value === "admin") {
+    return route.path.startsWith("/admin/analysis-categories") ? "Categorias de análise" : "Organizações e usuários";
+  }
   if (activeKey.value === "fornecedores") return "Pendências de GTA por fornecedor";
   if (activeKey.value === "tier") return "Controle de tier e abates";
   if (activeKey.value === "new-analysis") return "Selecione o CAR e rode a análise";

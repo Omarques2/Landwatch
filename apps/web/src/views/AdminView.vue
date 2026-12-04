@@ -2,12 +2,12 @@
   <div class="flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-6">
     <div class="grid min-h-0 flex-1 overflow-hidden rounded-2xl border border-border bg-card shadow-sm xl:grid-cols-[320px_minmax(0,1fr)_360px]">
       <section class="flex min-h-0 flex-col border-b border-border xl:border-b-0 xl:border-r">
-        <a
-          href="/admin/analysis-categories"
+        <RouterLink
+          to="/admin/analysis-categories"
           class="border-b border-border px-4 py-2 text-sm font-medium text-primary hover:underline"
         >
           Categorias de análise
-        </a>
+        </RouterLink>
         <div class="flex items-center gap-2 border-b border-border px-4 py-3">
           <UiInput v-model="newOrgName" placeholder="Nova organização" @keyup.enter="createOrg" />
           <UiButton size="icon" :disabled="!newOrgName.trim() || savingOrg" @click="createOrg">
@@ -271,6 +271,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { RouterLink } from 'vue-router';
 import { Plus, Trash2, X } from 'lucide-vue-next';
 import { Button as UiButton, Dialog as UiDialog, Input as UiInput, Select as UiSelect, Skeleton as UiSkeleton, useToast } from '@/components/ui';
 import {

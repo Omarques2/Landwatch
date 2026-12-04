@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import AdminView from "@/views/AdminView.vue";
 import {
@@ -97,7 +97,7 @@ describe("AdminView", () => {
   });
 
   it("renders pending user and activates with selected org and role", async () => {
-    const wrapper = mount(AdminView);
+    const wrapper = mount(AdminView, { global: { stubs: { RouterLink: RouterLinkStub } } });
     await flushPromises();
     await flushPromises();
 
@@ -122,7 +122,7 @@ describe("AdminView", () => {
   });
 
   it("loads and saves organization feature access", async () => {
-    const wrapper = mount(AdminView);
+    const wrapper = mount(AdminView, { global: { stubs: { RouterLink: RouterLinkStub } } });
     await flushPromises();
 
     expect(listAdminOrgFeatures).toHaveBeenCalledWith("org-1");
