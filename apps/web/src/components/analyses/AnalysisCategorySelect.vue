@@ -74,7 +74,6 @@ onMounted(async () => {
               <li v-for="line in describeDatasets(category)" :key="line">{{ line }}</li>
             </ul>
           </div>
-          <div class="mt-2 border-t pt-2 text-muted-foreground">DETER não entra em nenhuma categoria.</div>
         </div>
       </div>
     </div>
