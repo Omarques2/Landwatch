@@ -10,7 +10,7 @@ const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
 const categories = ref<AnalysisCategory[]>([]);
 const loadError = ref("");
 
-// Mirrors the API rule resolver: CAR/SICAR and BIOMAS are always used, DETER never.
+// Summarizes the category rules (CAR/SICAR and BIOMAS are always used and not listed).
 function describeDatasets(category: AnalysisCategory): string[] {
   const lines = [...category.rules]
     .sort((a, b) => a.familyCode.localeCompare(b.familyCode))
@@ -22,7 +22,6 @@ function describeDatasets(category: AnalysisCategory): string[] {
         : "Todos os datasets, todos os anos",
     );
   }
-  lines.push("CAR e Biomas (sempre)");
   return lines;
 }
 

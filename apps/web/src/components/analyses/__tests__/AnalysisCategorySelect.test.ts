@@ -50,7 +50,7 @@ describe("AnalysisCategorySelect", () => {
     expect(tooltip.text()).toContain("UCS");
     expect(tooltip.text()).toContain("Amazônia");
     expect(tooltip.text()).toContain("Todos os datasets desde 2008");
-    expect(tooltip.text()).toContain("CAR e Biomas (sempre)");
+    expect(tooltip.text()).not.toContain("CAR e Biomas");
   });
 
   it("keeps working when categories cannot be loaded", async () => {
