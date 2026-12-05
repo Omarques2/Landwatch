@@ -30,6 +30,29 @@ describe("AnalysisCategorySelect", () => {
     expect(wrapper.findAll("option").map((o) => o.text())).toEqual(["Completa", "Tier 1"]);
   });
 
+  it("lists the datasets of every category in the info tooltip", async () => {
+    (listAnalysisCategories as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        ...category("c-tier1", "Tier 1", true),
+        rules: [
+          { familyCode: "PRODES_CERRADO_NB", minYear: 2020 },
+          { familyCode: "UCS", minYear: null },
+        ],
+      },
+      { ...category("c-amz", "Amazônia"), includeAllFamilies: true, allFamiliesMinYear: 2008 },
+    ]);
+    const wrapper = mount(AnalysisCategorySelect, { props: { modelValue: "" } });
+    await flushPromises();
+
+    const tooltip = wrapper.get('[data-testid="analysis-category-tooltip"]');
+    expect(tooltip.text()).toContain("Tier 1");
+    expect(tooltip.text()).toContain("PRODES_CERRADO_NB (desde 2020)");
+    expect(tooltip.text()).toContain("UCS");
+    expect(tooltip.text()).toContain("Amazônia");
+    expect(tooltip.text()).toContain("Todos os datasets desde 2008");
+    expect(tooltip.text()).toContain("CAR e Biomas (sempre)");
+  });
+
   it("keeps working when categories cannot be loaded", async () => {
     (listAnalysisCategories as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("x"));
     const wrapper = mount(AnalysisCategorySelect, { props: { modelValue: "" } });
