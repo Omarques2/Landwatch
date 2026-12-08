@@ -361,6 +361,57 @@ describe("NewAnalysisView", () => {
     });
   });
 
+  it("salva KML e CSV com extensão quando a API não expõe Content-Disposition", async () => {
+    routePath = "/analyses/search";
+    (http.post as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      data: {
+        data: {
+          searchId: "search-1",
+          expiresAt: "2026-08-27T12:30:00.000Z",
+          renderMode: "mvt",
+          stats: { totalFeatures: 2 },
+          vectorSource: { tiles: [], bounds: [0, 0, 0, 0], minzoom: 0, maxzoom: 22, sourceLayer: "cars_search" },
+          searchCenter: { lat: -10, lng: -50 },
+          searchRadiusMeters: 5000,
+        },
+      },
+    });
+    (http.get as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: new Blob(["x"]),
+      headers: {},
+    });
+    if (!("createObjectURL" in URL)) {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn() });
+    }
+    if (!("revokeObjectURL" in URL)) {
+      Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+    }
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:cars-export");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const downloads: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+    const wrapper = mount(NewAnalysisView, { global: { stubs: { teleport: true } } });
+    await wrapper.get('[data-testid="gps-lat"]').setValue("-10");
+    await wrapper.get('[data-testid="gps-lng"]').setValue("-50");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Buscar CARs"))!
+      .trigger("click");
+    await flushPromises();
+
+    await wrapper.get('[data-testid="download-search-kml"]').trigger("click");
+    await wrapper.get('[data-testid="download-kml-all"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="download-search-csv"]').trigger("click");
+    await flushPromises();
+
+    expect(downloads).toHaveLength(2);
+    expect(downloads[0]).toMatch(/.+\.kml$/);
+    expect(downloads[1]).toMatch(/.+\.csv$/);
+  });
+
   it("separa latitude e longitude ao colar coordenadas decimais no campo de latitude", async () => {
     routePath = "/analyses/search";
     const wrapper = mount(NewAnalysisView);

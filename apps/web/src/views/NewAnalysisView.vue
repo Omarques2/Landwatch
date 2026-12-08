@@ -1805,7 +1805,7 @@ async function downloadSearchCsv() {
       responseType: "blob",
     });
     const filename =
-      filenameFromContentDisposition(res.headers?.["content-disposition"]) ?? `${buildSearchExportBaseName()}.csv`;
+      filenameFromContentDisposition(res.headers?.["content-disposition"]) || `${buildSearchExportBaseName()}.csv`;
     saveBlobAsFile(res.data, filename);
   } catch (err: any) {
     searchMessage.value =
@@ -1832,7 +1832,7 @@ async function downloadSearchKml(scope: "all" | "selected") {
       responseType: "blob",
     });
     const filename =
-      filenameFromContentDisposition(res.headers?.["content-disposition"]) ??
+      filenameFromContentDisposition(res.headers?.["content-disposition"]) ||
       `${carKey || buildSearchExportBaseName()}.kml`;
     saveBlobAsFile(res.data, filename);
   } catch (err: any) {

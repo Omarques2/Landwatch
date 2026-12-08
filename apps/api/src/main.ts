@@ -66,6 +66,9 @@ async function bootstrap() {
     // `allowedHeaders` is left unset so the middleware reflects the request's
     // Access-Control-Request-Headers (avoids missing a header in prod).
     maxAge: parseNumber(process.env.CORS_MAX_AGE, 600),
+    // Cross-origin, the browser hides Content-Disposition from JS unless it is
+    // exposed, and downloads then lose the server-provided filename.
+    exposedHeaders: ['Content-Disposition'],
   });
 
   const adminLimiter = buildRateLimiter(
