@@ -6,6 +6,7 @@ import {
   listAdminMemberships,
   listAdminOrgs,
   listAdminUsers,
+  preRegisterAdminMember,
   updateAdminOrgFeatures,
   updateAdminUserStatus,
 } from "@/features/attachments/api";
@@ -17,6 +18,7 @@ vi.mock("@/features/attachments/api", () => ({
   listAdminMemberships: vi.fn(),
   listAdminOrgs: vi.fn(),
   listAdminUsers: vi.fn(),
+  preRegisterAdminMember: vi.fn(),
   removeAdminMembership: vi.fn(),
   updateAdminMembership: vi.fn(),
   updateAdminOrg: vi.fn(),
@@ -148,5 +150,48 @@ describe("AdminView", () => {
         { feature: "ANALYSES", enabled: true },
       ]),
     });
+  });
+
+  it("pre-registers an unknown email as member of the selected org", async () => {
+    (preRegisterAdminMember as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: "membership-9",
+      orgId: "org-1",
+      userId: "user-9",
+      role: "member",
+      preRegistered: true,
+    });
+    const wrapper = mount(AdminView, { global: { stubs: { RouterLink: RouterLinkStub } } });
+    await flushPromises();
+
+    const memberButton = wrapper.findAll("button").find((node) => node.text() === "Membro");
+    expect(memberButton).toBeTruthy();
+    await memberButton!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain("Pré-cadastrar");
+    await wrapper.find('input[placeholder="Nome ou email"]').setValue("  New.User@Example.com ");
+
+    const preRegisterButton = wrapper
+      .findAll("button")
+      .find((node) => node.text().includes("Pré-cadastrar new.user@example.com"));
+    expect(preRegisterButton).toBeTruthy();
+    await preRegisterButton!.trigger("click");
+    await flushPromises();
+
+    expect(preRegisterAdminMember).toHaveBeenCalledWith("org-1", {
+      email: "new.user@example.com",
+      role: "member",
+    });
+  });
+
+  it("does not offer pre-registration for an email that already has a user", async () => {
+    const wrapper = mount(AdminView, { global: { stubs: { RouterLink: RouterLinkStub } } });
+    await flushPromises();
+
+    const memberButton = wrapper.findAll("button").find((node) => node.text() === "Membro");
+    await memberButton!.trigger("click");
+    await wrapper.find('input[placeholder="Nome ou email"]').setValue("Pending@Example.com");
+
+    expect(wrapper.text()).not.toContain("Pré-cadastrar");
   });
 });

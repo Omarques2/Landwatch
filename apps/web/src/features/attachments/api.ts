@@ -431,6 +431,14 @@ export async function addAdminMembership(orgId: string, payload: { userId: strin
   return unwrapData(response.data);
 }
 
+export async function preRegisterAdminMember(orgId: string, payload: { email: string; role: AdminMembershipRow['role'] }) {
+  const response = await http.post<ApiEnvelope<AdminMembershipRow & { preRegistered: boolean }>>(
+    `/v1/admin/orgs/${encodeURIComponent(orgId)}/memberships/pre-register`,
+    payload,
+  );
+  return unwrapData(response.data);
+}
+
 export async function updateAdminMembership(
   orgId: string,
   userId: string,

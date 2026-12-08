@@ -14,8 +14,10 @@ import {
 import { AccessService } from '../auth/access.service';
 import { ActorContextService } from '../auth/actor-context.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { INVITE_SUB_PREFIX } from '../users/users.service';
 import { CreateOrgDto } from './dto/create-org.dto';
 import { ManageMembershipDto } from './dto/manage-membership.dto';
+import { PreRegisterMemberDto } from './dto/pre-register-member.dto';
 import { UpdateOrgDto } from './dto/update-org.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
 import {
@@ -319,6 +321,64 @@ export class AdminService {
       },
     });
     return this.serializeMembership(row);
+  }
+
+  /**
+   * Adds a member by email before they ever log in. An unknown email gets a
+   * placeholder `user` row (`entraSub = invite:<email>`, no identity yet);
+   * UsersService.upsertFromClaims links it to the identity on first login by
+   * matching the (verified) email. A known email just gets the membership.
+   */
+  async preRegisterMember(
+    subject: string,
+    orgId: string,
+    dto: PreRegisterMemberDto,
+  ) {
+    await this.assertAdmin(subject);
+    const email = dto.email.trim().toLowerCase();
+    const org = await this.prisma.org.findUnique({
+      where: { id: orgId },
+      select: { id: true },
+    });
+    if (!org) {
+      throw new NotFoundException({
+        code: 'ORG_NOT_FOUND',
+        message: 'Organization not found',
+      });
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.user.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      const userId =
+        existing?.id ??
+        (
+          await tx.user.create({
+            data: {
+              entraSub: `${INVITE_SUB_PREFIX}${email}`,
+              email,
+              status: UserStatus.active,
+            },
+            select: { id: true },
+          })
+        ).id;
+
+      const row = await tx.orgMembership.upsert({
+        where: { orgId_userId: { orgId, userId } },
+        create: { orgId, userId, role: dto.role as OrgRole },
+        update: { role: dto.role as OrgRole },
+        include: {
+          user: {
+            select: { id: true, email: true, displayName: true, status: true },
+          },
+          org: { select: { id: true, name: true, slug: true, kind: true } },
+        },
+      });
+      return { ...this.serializeMembership(row), preRegistered: !existing };
+    });
   }
 
   async updateMembership(

@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from './users.service';
 
@@ -196,5 +196,83 @@ describe('UsersService', () => {
         }),
       }),
     );
+  });
+
+  it('links a pre-registered user and replaces the invite placeholder sub', async () => {
+    const prisma = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'user-9',
+          identityUserId: null,
+          entraSub: 'invite:invitee@example.com',
+          email: 'invitee@example.com',
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 'user-9',
+          identityUserId: '44444444-4444-4444-8444-444444444444',
+          email: 'Invitee@Example.com',
+          status: 'active',
+        }),
+        create: jest.fn(),
+      },
+    } as unknown as PrismaService;
+
+    const service = new UsersService(prisma);
+
+    await service.upsertFromClaims({
+      sub: '44444444-4444-4444-8444-444444444444',
+      sid: 'sid-9',
+      amr: 'password',
+      email: 'Invitee@Example.com',
+      emailVerified: true,
+      globalStatus: 'active',
+      apps: [],
+      ver: 1,
+    });
+
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'user-9' },
+        data: expect.objectContaining({
+          identityUserId: '44444444-4444-4444-8444-444444444444',
+          entraSub: '44444444-4444-4444-8444-444444444444',
+        }),
+      }),
+    );
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses to link a pre-registered user when the email is not verified', async () => {
+    const prisma = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'user-9',
+          identityUserId: null,
+          entraSub: 'invite:invitee@example.com',
+          email: 'invitee@example.com',
+        }),
+        update: jest.fn(),
+        create: jest.fn(),
+      },
+    } as unknown as PrismaService;
+
+    const service = new UsersService(prisma);
+
+    await expect(
+      service.upsertFromClaims({
+        sub: '55555555-5555-4555-8555-555555555555',
+        sid: 'sid-10',
+        amr: 'password',
+        email: 'invitee@example.com',
+        emailVerified: false,
+        globalStatus: 'active',
+        apps: [],
+        ver: 1,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { AdminService } from './admin.service';
 
 function makePrismaMock() {
@@ -12,6 +16,7 @@ function makePrismaMock() {
     user: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
+      create: jest.fn(),
       update: jest.fn(),
     },
     orgMembership: {
@@ -309,5 +314,107 @@ describe('AdminService', () => {
         status: 'active',
       } as any),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe('preRegisterMember', () => {
+    const membershipRow = (userId: string) => ({
+      id: 'membership-1',
+      orgId: 'org-1',
+      userId,
+      role: 'member',
+      createdAt: new Date('2026-12-08T00:00:00Z'),
+      user: {
+        id: userId,
+        email: 'invitee@example.com',
+        displayName: null,
+        status: 'active',
+      },
+      org: { id: 'org-1', name: 'Org', slug: 'org', kind: 'TENANT' },
+    });
+
+    it('creates a placeholder user and membership for an unknown email', async () => {
+      const prisma = makePrismaMock();
+      prisma.org.findUnique.mockResolvedValue({ id: 'org-1' });
+      prisma.user.findFirst.mockResolvedValue(null);
+      prisma.user.create.mockResolvedValue({ id: 'user-new' });
+      prisma.orgMembership.upsert.mockResolvedValue(membershipRow('user-new'));
+      const { service } = makeAdminService(prisma);
+
+      const result = await service.preRegisterMember('admin-sub', 'org-1', {
+        email: '  Invitee@Example.com ',
+        role: 'member',
+      });
+
+      expect(prisma.user.create).toHaveBeenCalledWith({
+        data: {
+          entraSub: 'invite:invitee@example.com',
+          email: 'invitee@example.com',
+          status: 'active',
+        },
+        select: { id: true },
+      });
+      expect(prisma.orgMembership.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { orgId_userId: { orgId: 'org-1', userId: 'user-new' } },
+          create: { orgId: 'org-1', userId: 'user-new', role: 'member' },
+        }),
+      );
+      expect(result.preRegistered).toBe(true);
+      expect(result.userId).toBe('user-new');
+    });
+
+    it('reuses an existing user with the same email', async () => {
+      const prisma = makePrismaMock();
+      prisma.org.findUnique.mockResolvedValue({ id: 'org-1' });
+      prisma.user.findFirst.mockResolvedValue({ id: 'user-1' });
+      prisma.orgMembership.upsert.mockResolvedValue(membershipRow('user-1'));
+      const { service } = makeAdminService(prisma);
+
+      const result = await service.preRegisterMember('admin-sub', 'org-1', {
+        email: 'invitee@example.com',
+        role: 'admin',
+      });
+
+      expect(prisma.user.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            email: { equals: 'invitee@example.com', mode: 'insensitive' },
+          },
+        }),
+      );
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.orgMembership.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: { orgId: 'org-1', userId: 'user-1', role: 'admin' },
+        }),
+      );
+      expect(result.preRegistered).toBe(false);
+    });
+
+    it('returns not found for a missing organization', async () => {
+      const prisma = makePrismaMock();
+      prisma.org.findUnique.mockResolvedValue(null);
+      const { service } = makeAdminService(prisma);
+
+      await expect(
+        service.preRegisterMember('admin-sub', 'org-x', {
+          email: 'invitee@example.com',
+          role: 'member',
+        }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-admin subjects', async () => {
+      const prisma = makePrismaMock();
+      const { service } = makeAdminService(prisma, false);
+
+      await expect(
+        service.preRegisterMember('user-sub', 'org-1', {
+          email: 'invitee@example.com',
+          role: 'member',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
   });
 });

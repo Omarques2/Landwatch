@@ -1,6 +1,13 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Claims } from '../auth/claims.type';
+
+/** `entraSub` prefix of users pre-registered by email (no identity yet). */
+export const INVITE_SUB_PREFIX = 'invite:';
 
 type UpsertFromClaimsOptions = {
   touchLastLoginAt?: boolean;
@@ -59,7 +66,13 @@ export class UsersService {
     if (email) {
       const existingByEmail = await this.prisma.user.findFirst({
         where: { email: { equals: email, mode: 'insensitive' } },
-        select: { id: true, identityUserId: true, email: true },
+        select: {
+          id: true,
+          identityUserId: true,
+          entraSub: true,
+          email: true,
+        },
+        orderBy: { createdAt: 'asc' },
       });
 
       if (existingByEmail) {
@@ -73,10 +86,24 @@ export class UsersService {
           });
         }
 
+        // A pre-registered row grants org access to whoever owns the email,
+        // so only a verified email may claim it.
+        const isInvite =
+          existingByEmail.entraSub?.startsWith(INVITE_SUB_PREFIX) ?? false;
+        if (isInvite && claims.emailVerified !== true) {
+          throw new ForbiddenException({
+            code: 'EMAIL_NOT_VERIFIED',
+            message: 'Verify your email to access this account',
+          });
+        }
+
         return this.prisma.user.update({
           where: { id: existingByEmail.id },
           data: {
             identityUserId,
+            ...(isInvite
+              ? { entraSub: this.legacyEntraSub(identityUserId) }
+              : {}),
             email,
             ...(now ? { lastLoginAt: now } : {}),
           },

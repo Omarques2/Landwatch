@@ -152,6 +152,12 @@
                   >
                     {{ user.status === 'active' ? 'Ativo' : user.status === 'pending' ? 'Pendente' : 'Desativado' }}
                   </span>
+                  <span
+                    v-if="!user.identityUserId && !user.lastLoginAt"
+                    class="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700"
+                  >
+                    Pré-cadastro
+                  </span>
                   <span v-for="membership in user.memberships" :key="`${user.id}-${membership.orgId}`" class="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
                     {{ membership.org?.name || membership.orgId }} · {{ membership.role }}
                   </span>
@@ -217,6 +223,15 @@
           </button>
           <div v-if="memberCandidates.length === 0" class="px-4 py-6 text-sm text-muted-foreground">Nenhum usuário.</div>
         </div>
+        <div v-if="preRegisterEmail" class="space-y-2 rounded-2xl border border-dashed border-border px-4 py-3">
+          <div class="text-xs text-muted-foreground">
+            Usuário ainda não acessou o LandWatch? Pré-cadastre o email: o acesso é liberado no primeiro login com este email verificado.
+          </div>
+          <UiButton size="sm" :disabled="preRegistering" @click="preRegisterMember">
+            <Plus class="mr-2 h-4 w-4" />
+            Pré-cadastrar {{ preRegisterEmail }}
+          </UiButton>
+        </div>
       </div>
     </UiDialog>
 
@@ -281,6 +296,7 @@ import {
   listAdminMemberships,
   listAdminOrgs,
   listAdminUsers,
+  preRegisterAdminMember,
   removeAdminMembership,
   updateAdminOrgFeatures,
   updateAdminUserStatus,
@@ -308,6 +324,7 @@ const loadingMemberships = ref(false);
 const loadingFeatures = ref(false);
 const savingOrg = ref(false);
 const savingFeatures = ref(false);
+const preRegistering = ref(false);
 const userStatusDialogOpen = ref(false);
 const selectedUserForStatus = ref<AdminUserRow | null>(null);
 const activationOrgId = ref('');
@@ -339,6 +356,16 @@ const memberCandidates = computed(() => {
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(query));
   });
+});
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Offered when the typed text is an email no listed user has yet.
+const preRegisterEmail = computed(() => {
+  const email = candidateQuery.value.trim().toLowerCase();
+  if (!EMAIL_PATTERN.test(email)) return null;
+  const known = users.value.some((user) => user.email?.toLowerCase() === email);
+  return known ? null : email;
 });
 
 async function loadOrgs() {
@@ -460,6 +487,27 @@ async function addMember(userId: string) {
   memberDialogOpen.value = false;
   candidateQuery.value = '';
   await loadMemberships();
+}
+
+async function preRegisterMember() {
+  const email = preRegisterEmail.value;
+  if (!selectedOrg.value || !email) return;
+  preRegistering.value = true;
+  try {
+    const result = await preRegisterAdminMember(selectedOrg.value.id, { email, role: memberRole.value });
+    memberDialogOpen.value = false;
+    candidateQuery.value = '';
+    await Promise.all([loadMemberships(), loadUsers()]);
+    pushToast({
+      kind: 'success',
+      title: result.preRegistered ? 'Usuário pré-cadastrado' : 'Membro adicionado',
+      message: result.preRegistered
+        ? `${email} terá acesso no primeiro login.`
+        : `${email} já tinha cadastro e foi adicionado à organização.`,
+    });
+  } finally {
+    preRegistering.value = false;
+  }
 }
 
 async function updateRole(userId: string, role: AdminMembershipRow['role']) {

@@ -14,6 +14,7 @@ import type { AuthedRequest } from '../auth/authed-request.type';
 import { AdminService } from './admin.service';
 import { CreateOrgDto } from './dto/create-org.dto';
 import { ManageMembershipDto } from './dto/manage-membership.dto';
+import { PreRegisterMemberDto } from './dto/pre-register-member.dto';
 import { UpdateOrgDto } from './dto/update-org.dto';
 import { UpdateOrgFeaturesDto } from './dto/update-org-features.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
@@ -97,6 +98,15 @@ export class AdminController {
     @Body() dto: ManageMembershipDto,
   ) {
     return this.admin.addMembership(this.subject(req), orgId, dto);
+  }
+
+  @Post('orgs/:orgId/memberships/pre-register')
+  preRegisterMember(
+    @Req() req: AuthedRequest,
+    @Param('orgId') orgId: string,
+    @Body() dto: PreRegisterMemberDto,
+  ) {
+    return this.admin.preRegisterMember(this.subject(req), orgId, dto);
   }
 
   @Patch('orgs/:orgId/memberships/:userId')
