@@ -104,11 +104,14 @@
             {{ formatAreaHa(sicarAreaHa) }}
           </div>
         </div>
-        <div class="mt-4">
+        <div
+          data-test="map-fullscreen-container"
+          :class="mapExpanded ? 'fixed inset-0 z-[60] flex flex-col gap-3 bg-background p-3 pb-safe-3' : 'mt-4'"
+        >
           <div
             :class="
               mapExpanded
-                ? 'fixed inset-0 z-[60] bg-background p-2 pb-safe-3'
+                ? 'relative min-h-0 flex-1'
                 : 'analysis-map-frame relative h-[420px] sm:h-[560px]'
             "
           >
@@ -124,6 +127,7 @@
               :vector-source="vectorMap?.vectorSource ?? null"
               :legend-items="vectorMap?.legendItems ?? []"
               :active-legend-code="activeLegendCode"
+              :show-satellite="showSatellite"
               :subject-geometry="analysis?.subjectType === 'GEOMETRY' ? analysis?.subjectGeometry : null"
               auth-mode="public"
             />
@@ -134,19 +138,46 @@
               Nenhuma geometria disponível.
             </div>
             <UiButton
-              v-if="isCoarsePointer && vectorMap?.vectorSource && !mapLoading && !isLoading"
+              v-if="vectorMap?.vectorSource && !mapLoading && !isLoading"
+              data-test="map-fullscreen-toggle"
               size="icon"
               variant="outline"
               class="absolute right-3 top-3 z-30 bg-background/92"
-              :aria-label="mapExpanded ? 'Recolher mapa' : 'Expandir mapa'"
+              :aria-label="mapExpanded ? 'Sair da tela cheia' : 'Abrir mapa em tela cheia'"
+              :title="mapExpanded ? 'Sair da tela cheia (Esc)' : 'Tela cheia'"
               @click="toggleMapExpanded"
             >
               <Minimize2 v-if="mapExpanded" class="h-4 w-4" />
               <Maximize2 v-else class="h-4 w-4" />
             </UiButton>
           </div>
-          <div v-if="vectorMap?.vectorSource" class="mt-4">
-            <div class="text-sm font-semibold">Legenda</div>
+          <div
+            v-if="vectorMap?.vectorSource"
+            :class="mapExpanded ? 'max-h-[35vh] shrink-0 overflow-y-auto' : 'mt-4'"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-sm font-semibold">Legenda</div>
+              <button
+                type="button"
+                data-test="satellite-toggle"
+                role="switch"
+                :aria-checked="showSatellite"
+                class="inline-flex items-center gap-2 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground transition-colors hover:bg-muted"
+                @click="showSatellite = !showSatellite"
+              >
+                <Satellite class="h-3.5 w-3.5" />
+                <span>Imagem de satélite</span>
+                <span
+                  class="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors"
+                  :class="showSatellite ? 'bg-primary' : 'bg-muted-foreground/30'"
+                >
+                  <span
+                    class="inline-block h-3 w-3 rounded-full bg-background shadow transition-transform"
+                    :class="showSatellite ? 'translate-x-3.5' : 'translate-x-0.5'"
+                  ></span>
+                </span>
+              </button>
+            </div>
             <div class="analysis-screen-legend mt-2 flex flex-wrap gap-2 text-xs">
               <button
                 v-for="item in legendEntries"
@@ -298,7 +329,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { http } from "@/api/http";
 import { unwrapData, type ApiEnvelope } from "@/api/envelope";
@@ -320,9 +351,8 @@ import {
   type AnalysisVectorMap as AnalysisVectorMapPayload,
 } from "@/features/analyses/analysis-vector-map";
 import AnalysisVectorMap from "@/components/maps/AnalysisVectorMap.vue";
-import { Maximize2, Minimize2 } from "lucide-vue-next";
+import { Maximize2, Minimize2, Satellite } from "lucide-vue-next";
 import { Button as UiButton } from "@/components/ui";
-import { useCoarsePointer } from "@/composables/useCoarsePointer";
 import AnalysisWatermark from "@/components/analyses/AnalysisWatermark.vue";
 import logoSrc from "@/assets/logo.png";
 import { toTitleCase } from "@/lib/formatters";
@@ -406,14 +436,28 @@ const attachmentsLoading = ref(false);
 const publicAttachments = ref<PublicAttachment[]>([]);
 const publicAttachmentsResolved = ref(false);
 const activeLegendCode = ref<string | null>(null);
+const showSatellite = ref(true);
 const pdfDownloading = ref(false);
-const { isCoarsePointer } = useCoarsePointer();
 const mapExpanded = ref(false);
 const mapRef = ref<{ refresh: () => void } | null>(null);
 function toggleMapExpanded() {
   mapExpanded.value = !mapExpanded.value;
   void nextTick(() => mapRef.value?.refresh());
 }
+function onMapExpandedKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && mapExpanded.value) toggleMapExpanded();
+}
+watch(mapExpanded, (expanded) => {
+  if (typeof document === "undefined") return;
+  document.body.style.overflow = expanded ? "hidden" : "";
+  if (expanded) window.addEventListener("keydown", onMapExpandedKeydown);
+  else window.removeEventListener("keydown", onMapExpandedKeydown);
+});
+onBeforeUnmount(() => {
+  if (typeof document === "undefined") return;
+  document.body.style.overflow = "";
+  window.removeEventListener("keydown", onMapExpandedKeydown);
+});
 const analysisId = computed(() => String(route.params.id ?? "").trim());
 const hasPublicAttachments = computed(() => publicAttachments.value.length > 0);
 

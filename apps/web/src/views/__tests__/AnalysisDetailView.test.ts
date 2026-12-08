@@ -938,6 +938,93 @@ describe("AnalysisDetailView", () => {
     expect(wrapper.findComponent(analysisMapStub).props("activeLegendCode")).toBeNull();
   });
 
+  it("toggles satellite imagery and the fullscreen map with legend", async () => {
+    const getMock = http.get as unknown as ReturnType<typeof vi.fn>;
+    getMock.mockImplementation((url: string) => {
+      if (url === "/v1/analyses/analysis-deter-1/status") {
+        return Promise.resolve({ data: { data: completedStatus({ intersectionCount: 1 }) } });
+      }
+      if (url === "/v1/analyses/analysis-deter-1") {
+        return Promise.resolve({
+          data: {
+            data: {
+              id: "analysis-deter-1",
+              carKey: "MT-123",
+              farmName: "Fazenda DETER",
+              analysisDate: "2026-02-12",
+              status: "completed",
+              analysisKind: "STANDARD",
+              biomas: ["Cerrado"],
+              intersectionCount: 1,
+              datasetGroups: [],
+              results: [],
+            },
+          },
+        });
+      }
+      if (url === "/v1/analyses/analysis-deter-1/vector-map") {
+        return Promise.resolve({
+          data: {
+            data: vectorMapPayload([
+              {
+                code: "PRODES_A",
+                kind: "dataset",
+                label: "PRODES A",
+                datasetCode: "PRODES_A",
+                featureIds: ["2"],
+              },
+            ]),
+          },
+        });
+      }
+      return Promise.reject(new Error("unexpected request"));
+    });
+
+    const analysisMapStub = defineComponent({
+      props: {
+        showSatellite: {
+          type: Boolean,
+          default: true,
+        },
+      },
+      setup(_props, { expose }) {
+        expose({ refresh: () => undefined });
+      },
+      template: "<div data-test='analysis-map'></div>",
+    });
+
+    const wrapper = mount(AnalysisDetailView, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          AnalysisVectorMap: analysisMapStub,
+        },
+      },
+    });
+    await flushPromises();
+
+    const satelliteToggle = wrapper.get("[data-test='satellite-toggle']");
+    expect(satelliteToggle.attributes("aria-checked")).toBe("true");
+    expect(wrapper.findComponent(analysisMapStub).props("showSatellite")).toBe(true);
+    await satelliteToggle.trigger("click");
+    expect(satelliteToggle.attributes("aria-checked")).toBe("false");
+    expect(wrapper.findComponent(analysisMapStub).props("showSatellite")).toBe(false);
+
+    const container = wrapper.get("[data-test='map-fullscreen-container']");
+    expect(container.classes()).not.toContain("fixed");
+    await wrapper.get("[data-test='map-fullscreen-toggle']").trigger("click");
+    expect(container.classes()).toContain("fixed");
+    expect(container.find(".analysis-screen-legend").exists()).toBe(true);
+    expect(document.body.style.overflow).toBe("hidden");
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    expect(container.classes()).not.toContain("fixed");
+    expect(document.body.style.overflow).toBe("");
+
+    wrapper.unmount();
+  });
+
   it("routes the selected feature instead of an unrelated context target", async () => {
     const getMock = http.get as unknown as ReturnType<typeof vi.fn>;
     getMock.mockImplementation((url: string) => {
